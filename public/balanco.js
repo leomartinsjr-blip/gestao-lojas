@@ -75,7 +75,8 @@ async function api(url, opts = {}) {
 }
 
 const S = { tab: 'mes', escritorio: false, lojas: [], lojaLbl: {}, bal: null, sub: 'recont', poll: null,
-  filtro: { g: '', st: '', q: '', pend: false } };
+  // pend undefined: a loja abre já em "só a recontar"; o escritório abre com tudo
+  filtro: { g: '', st: '', q: '', pend: undefined } };
 
 // ── Lista ──────────────────────────────────────────────────────────────────
 async function carregarLista() {
@@ -294,12 +295,13 @@ function desenharRecontagemLoja(aberto) {
   const todos = itensRecontagem(b).filter(it => it.sl !== 'EXPLICADO')
     .sort((x, y) => (PEND_LOJA.includes(y.sl) - PEND_LOJA.includes(x.sl)) || grupoCurto(x.g).localeCompare(grupoCurto(y.g)) || x.d.localeCompare(y.d));
   const q = f.q.trim().toUpperCase();
-  const lista = todos.filter(it => (!f.pend || PEND_LOJA.includes(it.sl)) && (!q || (it.d + ' ' + it.c + ' ' + it.b + ' ' + it.r).toUpperCase().includes(q)));
+  const soPend = f.pend ?? true;
+  const lista = todos.filter(it => (!soPend || PEND_LOJA.includes(it.sl)) && (!q || (it.d + ' ' + it.c + ' ' + it.b + ' ' + it.r).toUpperCase().includes(q)));
   carregarFotosSite();
   $('sub').innerHTML = `
     <div class="toolbar noprint">
       <input class="inp grow" id="rQ" placeholder="Buscar código, descrição, referência…" value="${esc(f.q)}"/>
-      <label class="muted" style="display:flex;gap:5px;align-items:center"><input type="checkbox" id="rPend" ${f.pend ? 'checked' : ''}/> só pendentes</label>
+      <label class="muted" style="display:flex;gap:5px;align-items:center"><input type="checkbox" id="rPend" ${soPend ? 'checked' : ''}/> só a recontar</label>
       <span class="muted">${lista.length} de ${todos.length} itens</span>
       <span id="hBarra"></span>
     </div>
