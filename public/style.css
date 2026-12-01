@@ -3969,10 +3969,11 @@ body.indeva-standalone { display:flex; flex-direction:column; height:100dvh; ove
 .ct-acaba-box { background: var(--surface2); border: 1px solid var(--border); border-radius: var(--r-sm, 6px); padding: .5rem .7rem .6rem; margin-bottom: .7rem; }
 .ct-acaba-hdr { font-size: .78rem; font-weight: 700; color: var(--text); cursor: pointer; margin-bottom: .35rem; }
 .ct-acaba-table .ct-caminho-qtd { width: 4.6rem; padding: .2rem .35rem; text-align: right; }
-.ct-acaba-table th { white-space: nowrap; }
+.ct-acaba-table th { white-space: normal; line-height: 1.25; }
+.ct-acaba-table th.ct-num { max-width: 6.5rem; }
 .ct-acaba-table td { vertical-align: middle; }
-.ct-acaba-item { white-space: nowrap; }
-.ct-acaba-lojas { min-width: 15rem; }
+.ct-acaba-item { min-width: 6rem; }
+.ct-acaba-lojas { max-width: 14rem; }
 .ct-acaba-loja { display: inline-flex; align-items: center; gap: .25rem; margin: .1rem .55rem .1rem 0; font-size: .72rem; color: var(--muted); white-space: nowrap; }
 .ct-acaba-loja .ct-acaba { font-size: .72rem; }
 .ct-acaba { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-weight: 600; white-space: nowrap; }
