@@ -113,7 +113,13 @@ function montar({ mes, conferencia = [], caixa = {}, faturas = [], manual = {}, 
     if (semFaturas) {
       item(b, 'vendas', 'Relatório de vendas e CMV (VResumoVendas)', 'arquivo', m.vendas?.em);
       item(b, 'faturas', 'Relatório de faturas (FinPagarAnalitico)', 'arquivo', m.faturas?.em);
-      for (const [nome, valor] of Object.entries(m.faturas?.aClassificar || {}))
+      // Mesma regra que monta a DRE (mapa geral + escolhidos na aba Fornecedores),
+      // não o mapa curto da Lez — senão avisa Printbag, ICMS, 13º… que já têm linha
+      const semLinha = m.faturas?.fornecedores
+        ? Object.entries(m.faturas.fornecedores).filter(([nome]) => linhaCaixa(nome, escolhidos) === 'classificar')
+          .map(([nome, f]) => [nome, r2((f.pago || 0) + (f.aberto || 0))])
+        : Object.entries(m.faturas?.aClassificar || {});
+      for (const [nome, valor] of semLinha)
         manuais.push({ loja: b, id: 'classificar', rotulo: `Fornecedor sem linha: ${nome} (${valor})`, tipo: 'aviso', feito: false });
     }
     if (TAXA_MANUAL.has(b)) item(b, 'taxa', 'Taxa de cartão (total do mês)', 'numero', m.taxa);
