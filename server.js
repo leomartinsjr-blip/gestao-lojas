@@ -2006,6 +2006,47 @@ app.put('/api/employees/:id', requireAuth, async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// ── POST /api/employees/:id/readmitir ─────────────────────────────────────
+// Quem foi desligado e voltou: o período que acabou vai para emp.passagens
+// (fica no histórico e continua valendo para os meses em que trabalhou) e o
+// cadastro abre um período novo a partir da nova admissão. O id é o mesmo,
+// então vendas, folhas e férias antigas continuam ligadas à pessoa.
+app.post('/api/employees/:id/readmitir', requireAuth, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id);
+    const { admissao, board, cargo } = req.body || {};
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(admissao || '')) return res.status(400).json({ error: 'Informe a data da nova admissão' });
+    const db  = await readDB();
+    const idx = (db.employees || []).findIndex(e => e.id === id);
+    if (idx === -1) return res.status(404).json({ error: 'not found' });
+    const emp = db.employees[idx];
+    if (!emp.desligamento) return res.status(400).json({ error: 'Para readmitir, o cadastro precisa ter a data de desligamento da passagem anterior' });
+    if (admissao <= emp.desligamento) return res.status(400).json({ error: `A nova admissão tem de ser depois do desligamento (${emp.desligamento.split('-').reverse().join('/')})` });
+    const antes = { ...emp, passagens: [...(emp.passagens || [])] };
+    const passagem = {
+      admissao: emp.admissao || '', admissaoContrato: emp.admissaoContrato || '',
+      contrato1: emp.contrato1 || 0, contrato2: emp.contrato2 || 0,
+      desligamento: emp.desligamento, board: emp.board, cargo: emp.cargo || '',
+      registradoEm: new Date().toISOString(),
+      registradoPor: req.session.user.label || req.session.user.username,
+    };
+    db.employees[idx] = {
+      ...emp,
+      passagens: [...(emp.passagens || []), passagem],
+      // contrato de experiência fica como estava: quem decide se o novo período
+      // tem experiência é o escritório, editando o cadastro depois
+      admissao, admissaoContrato: '',
+      desligamento: '', inativo: false,
+      ...(board ? { board } : {}),
+      ...(cargo ? { cargo } : {}),
+    };
+    // refaz a meta dos meses da passagem que fechou e do período novo
+    redistribuirAposCadastro(db, antes, db.employees[idx]);
+    await writeDB(db);
+    res.json(db.employees[idx]);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 // ── DELETE /api/employees/:id ──────────────────────────────────────────────
 // Exclusão definitiva do cadastro (apaga histórico ligado ao id) — só admin.
 app.delete('/api/employees/:id', requireAdmin, async (req, res) => {
@@ -2237,7 +2278,7 @@ function redistribuirMetaLoja(db, board, y, m) {
   if (!(metaLoja > 0)) return false;
   const first = `${mk}-01`;
   const emps = (db.employees || []).filter(e =>
-    e.board === board && e.isVendedor !== false && (!e.desligamento || e.desligamento >= first));
+    e.board === board && e.isVendedor !== false && !saiuAntesDe(e, first));
   if (!emps.length) return false;
   const days = new Date(y, m, 0).getDate();
   const defW = +(100 / days).toFixed(6);
@@ -2247,12 +2288,11 @@ function redistribuirMetaLoja(db, board, y, m) {
   const total = {};
   for (let d = 1; d <= days; d++) {
     const ds = `${mk}-${String(d).padStart(2, '0')}`;
-    const nActive = Math.max(1, emps.filter(e => !e.omniChannel &&
-      (!e.admissao || e.admissao <= ds) && (!e.desligamento || e.desligamento >= ds) &&
+    const nActive = Math.max(1, emps.filter(e => !e.omniChannel && vinculoNoDia(e, ds) &&
       !vac(e.id).includes(ds)).length);
     const metaDia = metaLoja * (pesos[ds] ?? defW) / 100 / nActive;
     for (const e of emps) {
-      const ativo = (!e.admissao || ds >= e.admissao) && (!e.desligamento || ds <= e.desligamento);
+      const ativo = vinculoNoDia(e, ds);
       if (e.omniChannel || !ativo || vac(e.id).includes(ds)) continue;
       total[e.id] = (total[e.id] || 0) + metaDia;
     }
@@ -2264,6 +2304,28 @@ function redistribuirMetaLoja(db, board, y, m) {
     db.vsales[key].meta.mensal = total[e.id] || 0;
   }
   return true;
+}
+
+// ── Vínculo: passagens pela empresa ───────────────────────────────────────
+// Quem saiu e voltou tem o período atual (admissao/desligamento no cadastro)
+// e as passagens anteriores em emp.passagens. Estar na empresa num dia é
+// estar dentro de qualquer um desses períodos. admOverride troca só a
+// admissão do período atual (fallback de quem não tem admissão cadastrada).
+function periodosDoVinculo(e, admOverride) {
+  const atual = { admissao: (admOverride !== undefined ? admOverride : e.admissao) || '', desligamento: e.desligamento || '' };
+  return [...(Array.isArray(e.passagens) ? e.passagens : []), atual];
+}
+function vinculoNoDia(e, ds, admOverride) {
+  return periodosDoVinculo(e, admOverride).some(p =>
+    (!p.admissao || p.admissao <= ds) && (!p.desligamento || p.desligamento >= ds));
+}
+function vinculoNoPeriodo(e, ini, fim) {
+  return periodosDoVinculo(e).some(p =>
+    (!p.admissao || p.admissao <= fim) && (!p.desligamento || p.desligamento >= ini));
+}
+// Já tinha saído de vez antes deste dia (nenhum período chega até ele).
+function saiuAntesDe(e, ds) {
+  return periodosDoVinculo(e).every(p => p.desligamento && p.desligamento < ds);
 }
 
 // Meses a refazer quando muda loja, admissão, desligamento, vendedor ou Omni:
@@ -2648,7 +2710,7 @@ app.get('/api/perf-monthly-total/:board/:year/:month', requireAuth, async (req, 
 function vendedoresDoFechamento(db, board, y, m) {
   const primeiro = `${y}-${String(m).padStart(2, '0')}-01`;
   return (db.employees || []).filter(e => e.board === board && e.isVendedor !== false
-    && (!e.desligamento || e.desligamento >= primeiro));
+    && !saiuAntesDe(e, primeiro));
 }
 
 // Nome da aba de cada vendedor. O Excel recusa nome com * ? : \ / [ ], com
@@ -2972,7 +3034,7 @@ app.get('/api/excel-vendedor/:year/:month/:board', requireAuth, async (req, res)
     const isVendedor = e => e.isVendedor !== false;
     const firstOfMonth = `${y}-${pad(m)}-01`;
     const emps = (db.employees || []).filter(e => e.board === board && isVendedor(e) &&
-      (!e.desligamento || e.desligamento >= firstOfMonth));
+      !saiuAntesDe(e, firstOfMonth));
     const abasVend = abasDoFechamento(emps);
 
     // Config (metaLoja/pesos) por mês, com cache — dias de semanas incompletas
@@ -4787,7 +4849,7 @@ function _diasSemPremio(db, employees, inicio, fim) {
       }
     }
     for (const ds of dias)
-      if ((emp.admissao && ds < emp.admissao) || (emp.desligamento && ds > emp.desligamento)) dias.delete(ds);
+      if (!vinculoNoDia(emp, ds)) dias.delete(ds);
     if (dias.size) out[emp.id] = dias;
   }
   return out;
@@ -4800,8 +4862,7 @@ function _empDoLancamento(db, board, mk, id, nome) {
   const emps = db.employees || [];
   if (id) { const e = emps.find(x => x.id === id); if (e) return e; }
   const iguais = emps.filter(e => e.board === board && _adiNomeIgual(e, nome));
-  const noMes = e => !(e.inativo && !e.desligamento) && (!e.admissao || e.admissao.slice(0, 7) <= mk)
-    && (!e.desligamento || e.desligamento.slice(0, 7) >= mk);
+  const noMes = e => !(e.inativo && !e.desligamento) && vinculoNoPeriodo(e, `${mk}-01`, `${mk}-31`);
   return iguais.find(noMes) || iguais[0];
 }
 
@@ -10253,7 +10314,7 @@ app.get('/api/indeva/:board/horarios', requireAuth, async (req, res) => {
         for (let h = r.min; h <= r.max; h++) H(String(h).padStart(2, '0')).pres++;
       // Escalados = vendedores com vínculo ativo no dia e sem folga lançada
       const escalados = vendedores.filter(e =>
-        (!e.admissao || date >= e.admissao) && (!e.desligamento || date <= e.desligamento) &&
+        vinculoNoDia(e, date) &&
         !(e.inativo && !e.desligamento) && !folgas.has(`${e.id}|${date}`)
       ).length;
       out.push({
@@ -11120,8 +11181,8 @@ app.get('/api/folha/debug-premiacao/:year/:month', requireAdmin, async (req, res
             let bloqueio = null;
             if (vacSet.has(ds)) bloqueio = 'férias (Part%)';
             else if (ausenciaDias.has(ds)) bloqueio = 'férias/falta';
-            else if (effectiveAdmissao && ds < effectiveAdmissao) bloqueio = `antes admissão (${effectiveAdmissao})`;
-            else if (emp.desligamento && ds > emp.desligamento) bloqueio = `após desligamento (${emp.desligamento})`;
+            else if (!vinculoNoDia(emp, ds, effectiveAdmissao)) bloqueio = (effectiveAdmissao && ds < effectiveAdmissao)
+              ? `antes admissão (${effectiveAdmissao})` : `fora do vínculo (desligamento ${emp.desligamento || 'em passagem anterior'})`;
             if (bloqueio && trabInteira) { trabInteira = false; motivoFalha = `${ds}: ${bloqueio}`; }
             diasAvaliados.push({ ds, bloqueio });
           }
@@ -11202,8 +11263,7 @@ function folhaEmployeesDoMes(db, year, month) {
   // admitido até o fim do mês e desligado a partir do começo dele entra.
   // Sem data de desligamento não dá para saber a janela: aí continua valendo
   // só o histórico (folha salva ou venda lançada no mês).
-  const vinculoNoMes = e => (!e.admissao     || e.admissao     <= monthEnd)
-                         && (!e.desligamento || e.desligamento >= mesIni);
+  const vinculoNoMes = e => vinculoNoPeriodo(e, mesIni, monthEnd);
   const employees = (db.employees || []).filter(e => {
     if (savedEmpIds.has(e.id)) return true;
     if (e.inativo && !e.desligamento) return false;
@@ -11325,8 +11385,7 @@ function calcPremiacaoSemanal(db, year, month, employees) {
     allVendByBoard[emp.board].push(emp);
   }
   const vacDaysMk    = (empId, board, mkX) => vsalesAll[`${mkX}-${board}-${empId}`]?.meta?.vacationDays || [];
-  const ativoNoDia   = (emp, ds) => (!emp.admissao     || emp.admissao     <= ds)
-                                 && (!emp.desligamento || emp.desligamento >= ds);
+  const ativoNoDia   = (emp, ds) => vinculoNoDia(emp, ds);
   const sellerDayGoal = (emp, board, ds) => {
     if (emp.omniChannel) return 0;                    // canal Omni não divide meta
     if (!ativoNoDia(emp, ds)) return 0;               // fora da janela admissão/desligamento
@@ -11432,8 +11491,7 @@ function calcPremiacaoSemanal(db, year, month, employees) {
         const trabalhouSemanaInteira = dias.every(ds => {
           if (vacSet.has(ds))       return false; // férias via toggle Part%
           if (ausenciaDias.has(ds)) return false; // férias/atestado via calendário
-          if (effectiveAdmissao && ds < effectiveAdmissao) return false;
-          if (emp.desligamento  && ds > emp.desligamento)  return false;
+          if (!vinculoNoDia(emp, ds, effectiveAdmissao)) return false;
           return true;
         });
 
@@ -11472,8 +11530,7 @@ function calcPremiacaoSemanal(db, year, month, employees) {
           const vacSup = vacDaysOf(sup.id, sup.board, dias);
           const trabalhou = dias.every(ds =>
             !vacSup.has(ds) && !ausSup.has(ds) &&
-            !(sup.admissao     && ds < sup.admissao) &&
-            !(sup.desligamento && ds > sup.desligamento));
+            vinculoNoDia(sup, ds));
           if (!trabalhou) continue;
           const supCfg = folhaEmpCfgMap[sup.id] || {};
           const val = supCfg.premioLojaValor > 0 ? supCfg.premioLojaValor : PREMIO_GER_W;
@@ -14905,8 +14962,7 @@ function pautaEquipeDoMes(db, y, m, board) {
     if (e.board !== board) return false;
     // Sem data de desligamento não dá para saber a janela: fica só o lançamento
     if (e.inativo && !e.desligamento) return false;
-    return (!e.admissao     || e.admissao     <= mesFim)
-        && (!e.desligamento || e.desligamento >= mesIni);
+    return vinculoNoPeriodo(e, mesIni, mesFim);
   });
 }
 
@@ -15050,7 +15106,7 @@ function pautaVendedores(db, y, m, board, pctLoja) {
         // Quem entrou ou saiu no meio do mês não é comparável com quem fez o mês
         // inteiro — a linha precisa dizer isso antes de alguém cobrar ritmo.
         entrouNoMes: !!(e.admissao     && e.admissao     >  mesIni && e.admissao     <= mesFim),
-        saiuNoMes:   !!(e.desligamento && e.desligamento >= mesIni && e.desligamento <= mesFim),
+        saiuNoMes:   periodosDoVinculo(e).some(p => p.desligamento && p.desligamento >= mesIni && p.desligamento <= mesFim),
       };
     })
     .sort((a, b) => b.venda - a.venda);
@@ -15267,9 +15323,9 @@ function pautaRH(db, board, y, m, hoje) {
     .filter(e => (e.admissao || '').startsWith(mk))
     .map(e => ({ nome: e.apelido || e.name, cargo: e.cargo || '', data: e.admissao }));
 
-  const desligamentos = emps
-    .filter(e => (e.desligamento || '').startsWith(mk))
-    .map(e => ({ nome: e.apelido || e.name, cargo: e.cargo || '', data: e.desligamento }));
+  const desligamentos = emps.flatMap(e => periodosDoVinculo(e)
+    .filter(p => (p.desligamento || '').startsWith(mk))
+    .map(p => ({ nome: e.apelido || e.name, cargo: p.cargo || e.cargo || '', data: p.desligamento })));
 
   // Contrato de experiência: o que vence nos próximos 60 dias ou venceu nos últimos 30
   const contratos = [];
@@ -16219,9 +16275,7 @@ const vt2 = v => Math.round((Number(v) || 0) * 100) / 100;
 function vtAtivoNoMes(emp, y, m) {
   const ini = `${y}-${String(m).padStart(2, '0')}-01`;
   const fim = `${y}-${String(m).padStart(2, '0')}-31`;
-  if (emp.admissao     && emp.admissao     > fim) return false;
-  if (emp.desligamento && emp.desligamento < ini) return false;
-  return true;
+  return vinculoNoPeriodo(emp, ini, fim);
 }
 
 // A empresa nunca sai da listagem com a senha dentro: ela só vem por /senha,

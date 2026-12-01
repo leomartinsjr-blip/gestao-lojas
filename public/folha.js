@@ -1262,18 +1262,24 @@ function proporcaoMes(emp) {
   const monthStart = `${mk}-01`;
   const lastDay    = new Date(FP.year, FP.month, 0).getDate();
   const monthEnd   = `${mk}-${String(lastDay).padStart(2,'0')}`;
-  const ini = (emp.admissao    && emp.admissao    > monthStart) ? emp.admissao    : monthStart;
-  const fim = (emp.desligamento && emp.desligamento < monthEnd)  ? emp.desligamento : monthEnd;
-  if (ini > fim) return { fator: 0, dias: 0, totalDias: lastDay, diasFerias: 0, ferias: null };
+  // Quem saiu e voltou tem mais de um período (emp.passagens + o atual):
+  // cada um é recortado pelo mês e os dias somam.
+  const periodos = [...(Array.isArray(emp.passagens) ? emp.passagens : []),
+                    { admissao: emp.admissao || '', desligamento: emp.desligamento || '' }];
+  const janelas = periodos.map(p => ({
+    ini: (p.admissao     && p.admissao     > monthStart) ? p.admissao     : monthStart,
+    fim: (p.desligamento && p.desligamento < monthEnd)   ? p.desligamento : monthEnd,
+  })).filter(j => j.ini <= j.fim);
+  if (!janelas.length) return { fator: 0, dias: 0, totalDias: lastDay, diasFerias: 0, ferias: null };
 
-  const diasAtivos = _diasEntre(ini, fim);
+  const diasAtivos = janelas.reduce((t, j) => t + _diasEntre(j.ini, j.fim), 0);
   // Férias recortadas contra a janela do vínculo: dia fora dela não desconta duas vezes
   const fer = feriasDe(emp);
   let diasFerias = 0;
-  if (fer) {
-    const fIni = fer.ini > ini ? fer.ini : ini;
-    const fFim = fer.fim < fim ? fer.fim : fim;
-    if (fIni <= fFim) diasFerias = _diasEntre(fIni, fFim);
+  if (fer) for (const j of janelas) {
+    const fIni = fer.ini > j.ini ? fer.ini : j.ini;
+    const fFim = fer.fim < j.fim ? fer.fim : j.fim;
+    if (fIni <= fFim) diasFerias += _diasEntre(fIni, fFim);
   }
   const dias = Math.max(0, diasAtivos - diasFerias);
   return { fator: Math.max(0, Math.min(1, dias / lastDay)), dias, totalDias: lastDay,

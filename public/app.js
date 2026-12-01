@@ -2975,9 +2975,7 @@ function _renderDayCardBody(body, dateStr) {
   const dayWeight = cardWeights[dateStr] ?? defW;
 
   const vendedores = S.employees.filter(e =>
-    isVend(e) &&
-    (!e.admissao     || e.admissao     <= dateStr) &&
-    (!e.desligamento || e.desligamento >= dateStr)
+    isVend(e) && _vinculoNoDia(e, dateStr)
   );
   const byBoard = {};
   for (const emp of vendedores) {
@@ -3235,13 +3233,9 @@ function _renderWeekendCardBody(body, dates) {
   // para que o divisor da meta continue certo em fins de semana já passados.
   const _wkStart = dates.reduce((a, b) => (b < a ? b : a));
   const _wkEnd   = dates.reduce((a, b) => (b > a ? b : a));
-  const _activeOn = (e, ds) =>
-    (!e.admissao     || e.admissao     <= ds) &&
-    (!e.desligamento || e.desligamento >= ds);
+  const _activeOn = (e, ds) => _vinculoNoDia(e, ds);
   const vendedores = (S.allEmployees || S.employees).filter(e =>
-    isVend(e) &&
-    (!e.admissao     || e.admissao     <= _wkEnd) &&
-    (!e.desligamento || e.desligamento >= _wkStart)
+    isVend(e) && _vinculoNoPeriodo(e, _wkStart, _wkEnd)
   );
   const byBoard = {};
   for (const emp of vendedores) {
@@ -6880,7 +6874,7 @@ async function loadAndRenderDaily(board) {
     PD.employees  = allEmps.filter(e =>
       e.board === board &&
       isVend(e) &&
-      (!e.desligamento || e.desligamento >= _firstOfMonth)
+      !_saiuAntesDe(e, _firstOfMonth)
     );
     PD.weights       = await apiFetch('GET', `/api/weights/${PD.year}/${PD.month}${board === 'site' ? '?board=site' : ''}`);
     PD.fluxo         = await apiFetch('GET', `/api/storefluxo/${PD.year}/${PD.month}/${board}`);
@@ -7044,8 +7038,7 @@ function sellerDayGoal({ dateStr, dayWeight, metaLoja, onVacation, boardVendors,
   if (metaLoja > 0) {
     const nActive = Math.max(1, (boardVendors || []).filter(e =>
       !e.omniChannel &&
-      (!e.admissao     || e.admissao     <= dateStr) &&
-      (!e.desligamento || e.desligamento >= dateStr) &&
+      _vinculoNoDia(e, dateStr) &&
       !((vsalesForMonth?.[e.id]?.meta?.vacationDays) || []).includes(dateStr)
     ).length);
     return { goal: metaLoja * dayWeight / 100 / nActive, nActive, isVacation: false };
@@ -7064,7 +7057,7 @@ function computeSellerDayGoals(empId) {
   for (let d = 1; d <= days; d++) {
     const dateStr = `${year}-${String(month).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
     // Fora da janela de admissão/desligamento do próprio vendedor → sem meta naquele dia
-    const empActiveOnDate = (!emp?.admissao || dateStr >= emp.admissao) && (!emp?.desligamento || dateStr <= emp.desligamento);
+    const empActiveOnDate = !emp || _vinculoNoDia(emp, dateStr);
     goals[dateStr] = sellerDayGoal({
       dateStr,
       dayWeight:      PD.weights[dateStr] ?? defW,
@@ -7950,7 +7943,7 @@ async function _renderDadosFolha(body, board, year, month, empsList) {
   const boardEmps = sourceEmps.filter(e => {
     if (e.board !== board) return false;
     if (e.inativo && !e.desligamento) return false;
-    return (!e.admissao || e.admissao <= _mesFim) && (!e.desligamento || e.desligamento >= _mesIni);
+    return _vinculoNoPeriodo(e, _mesIni, _mesFim);
   });
   const boardLabel = BOARDS[board]?.label || board;
   const monthLabel = `${MONTHS_PT[month-1]} ${year}`;
@@ -8675,10 +8668,7 @@ async function loadMonthData(year, month) {
 // do mês que está aberto na tela — evita que vendedores hoje inativos somem em semanas
 // passadas em que trabalhavam, ou que ex-funcionários antigos voltem a aparecer em semanas futuras.
 function weekEligibleEmployees(week) {
-  return (S.allEmployees || S.employees).filter(e =>
-    (!e.admissao     || e.admissao     <= week.endStr) &&
-    (!e.desligamento || e.desligamento >= week.startStr)
-  );
+  return (S.allEmployees || S.employees).filter(e => _vinculoNoPeriodo(e, week.startStr, week.endStr));
 }
 
 function calcWeekKpis(emp, week, extraData) {
@@ -8725,7 +8715,7 @@ function calcWeekKpis(emp, week, extraData) {
   // (sellerDayGoal só zera por férias; sem isso, um vendedor desligado no meio da semana
   // continuava recebendo fatia da meta nos dias após sair, só porque o divisor nActive
   // dos outros dias ainda usa a mesma fórmula).
-  const empActiveOnDate = ds => (!emp.admissao || ds >= emp.admissao) && (!emp.desligamento || ds <= emp.desligamento);
+  const empActiveOnDate = ds => _vinculoNoDia(emp, ds);
   let weekWeightSum = 0;
   let autoMeta = 0;
   for (const ds of dates) {
@@ -8835,9 +8825,7 @@ function calcWeekKpis(emp, week, extraData) {
   const diasSemPremio = new Set(S.diasSemPremio?.[emp.id] || []);
   const trabalhouSemanaInteira = dates.every(ds => {
     if (empVacDays.has(ds) || diasSemPremio.has(ds)) return false;
-    if (_effAdmissao && ds < _effAdmissao) return false;
-    if (emp.desligamento && ds > emp.desligamento) return false;
-    return true;
+    return _vinculoNoDia(emp, ds, _effAdmissao);
   });
 
   const hitMeta = wMeta > 0 && valor >= wMeta;
@@ -9141,6 +9129,44 @@ function _updateFuncRegistroHint() {
   el.className = `func-reg ${reg ? 'func-reg-ok' : 'func-reg-nao'}`;
 }
 
+// Readmissão: só aparece para quem está inativo e já tem desligamento salvo.
+// As passagens anteriores ficam listadas para consulta.
+function _renderFuncPassagens(emp) {
+  const fmt = d => d ? d.split('-').reverse().join('/') : '—';
+  const podeReadmitir = !!(emp && emp.inativo && emp.desligamento);
+  document.getElementById('funcReadmitirWrap').style.display = podeReadmitir ? '' : 'none';
+  document.getElementById('funcReadmissao').value = '';
+  if (podeReadmitir) document.getElementById('funcReadmissao').min = (() => {
+    const d = new Date(emp.desligamento + 'T12:00:00'); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10);
+  })();
+  const ps = (emp?.passagens || []);
+  document.getElementById('funcPassagensWrap').style.display = ps.length ? '' : 'none';
+  document.getElementById('funcPassagens').innerHTML = ps.map(p =>
+    `<li>${fmt(p.admissao)} a ${fmt(p.desligamento)}${p.board && p.board !== emp.board ? ` · ${_escHtml(BOARDS[p.board]?.label || p.board)}` : ''}${p.cargo ? ` · ${_escHtml(p.cargo)}` : ''}</li>`).join('');
+}
+
+async function readmitirFuncionario() {
+  const id  = FE.editingId;
+  const emp = FE.employees.find(e => e.id === id);
+  const admissao = document.getElementById('funcReadmissao').value;
+  if (!emp) return;
+  if (!admissao) { toast('Informe a data da nova admissão', true); return; }
+  const fmt = d => d.split('-').reverse().join('/');
+  if (!confirm(`Readmitir "${emp.apelido || emp.name}" em ${fmt(admissao)}?\n\nA passagem de ${emp.admissao ? fmt(emp.admissao) : '—'} a ${fmt(emp.desligamento)} fica guardada no histórico.`)) return;
+  const btn = document.getElementById('funcReadmitirBtn');
+  btn.disabled = true;
+  try {
+    const novo = await apiFetch('POST', `/api/employees/${id}/readmitir`, { admissao });
+    const idx = FE.employees.findIndex(e => e.id === id);
+    if (idx !== -1) FE.employees[idx] = { ...novo, foto: FE.employees[idx].foto };
+    renderFuncionariosTable();
+    openFuncForm(id);   // reabre já como ativo, para conferir contrato e cargo
+    toast('Readmitido ✓ Confira o contrato de experiência e salve se precisar mudar.');
+    loadData();
+  } catch (e) { toast('Erro: ' + e.message, true); }
+  finally { btn.disabled = false; }
+}
+
 function renderFuncionariosTable() {
   const filter      = document.getElementById('funcBoardFilter').value;
   const showInativo = document.getElementById('funcShowInativo')?.checked;
@@ -9274,6 +9300,7 @@ function openFuncForm(id) {
   document.getElementById('funcInativo').checked = !!emp?.inativo;
   document.getElementById('funcDesligamento').value = emp?.desligamento || '';
   document.getElementById('funcDesligamentoWrap').style.display = emp?.inativo ? '' : 'none';
+  _renderFuncPassagens(emp);
 
   // Photo preview
   FE.currentPhotoUrl = emp?.foto || null;
@@ -9454,6 +9481,7 @@ function initFuncionariosModal() {
     document.getElementById('funcFotoInput').value = '';
     _updateFotoPreview(null);
   });
+  document.getElementById('funcReadmitirBtn').addEventListener('click', readmitirFuncionario);
   document.getElementById('funcInativo').addEventListener('change', e => {
     document.getElementById('funcDesligamentoWrap').style.display = e.target.checked ? '' : 'none';
     _updateFotoPreview(null);
@@ -12703,6 +12731,25 @@ function _ctStatusLine(st, dias) {
     return `<div class="ct-alert ct-alert-late">⏰ <b>Contagem atrasada.</b> ${txt}</div>`;
   }
   return `<div class="ct-alert ct-alert-ok">✓ Última contagem em <b>${_fmtData(st.ultimaData)}</b>${st.ultimaPor ? ` por ${_escHtml(st.ultimaPor)}` : ''}. Próxima em <b>${_fmtData(st.proxima)}</b> (a cada ${dias} dias).</div>`;
+}
+
+// ── Vínculo: passagens pela empresa ───────────────────────────────────────
+// Mesma regra do servidor: quem saiu e voltou tem o período atual no cadastro
+// e os anteriores em e.passagens; estar na empresa é estar em qualquer um.
+function _periodosDoVinculo(e, admOverride) {
+  const atual = { admissao: (admOverride !== undefined ? admOverride : e.admissao) || '', desligamento: e.desligamento || '' };
+  return [...(Array.isArray(e.passagens) ? e.passagens : []), atual];
+}
+function _vinculoNoDia(e, ds, admOverride) {
+  return _periodosDoVinculo(e, admOverride).some(p =>
+    (!p.admissao || p.admissao <= ds) && (!p.desligamento || p.desligamento >= ds));
+}
+function _vinculoNoPeriodo(e, ini, fim) {
+  return _periodosDoVinculo(e).some(p =>
+    (!p.admissao || p.admissao <= fim) && (!p.desligamento || p.desligamento >= ini));
+}
+function _saiuAntesDe(e, ds) {
+  return _periodosDoVinculo(e).every(p => p.desligamento && p.desligamento < ds);
 }
 
 function _renderContagemLojaView(body) {

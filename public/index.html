@@ -752,6 +752,18 @@
               <label>Data de Desligamento</label>
               <input type="date" id="funcDesligamento">
             </div>
+            <div class="func-field func-readmitir" id="funcReadmitirWrap" style="display:none">
+              <label>Voltou para a empresa? Nova admissão</label>
+              <div class="func-readmitir-row">
+                <input type="date" id="funcReadmissao">
+                <button type="button" class="ds-meta-save-btn" id="funcReadmitirBtn">Readmitir</button>
+              </div>
+              <small class="func-readmitir-hint">A passagem atual fica guardada no histórico com as datas de admissão e desligamento, e o cadastro volta a ficar ativo a partir da nova data.</small>
+            </div>
+            <div class="func-field func-passagens" id="funcPassagensWrap" style="display:none">
+              <label>Passagens anteriores</label>
+              <ul id="funcPassagens"></ul>
+            </div>
           </div>
         </div>
 
