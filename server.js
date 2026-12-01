@@ -17,6 +17,7 @@ const crypto     = require('crypto');
 const { runSync, runSyncHoje, runSync30Dias, runSyncRetroativo, getStatus, setLastSync, setSalesSink } = require('./services/microvixSync');
 const crmFeed = require('./services/crmFeed');
 const trafego = require('./services/trafego');
+const premiacaoMensal = require('./services/premiacaoMensal');
 
 const app  = express();
 const PORT = process.env.PORT || 3000;
@@ -11696,7 +11697,8 @@ app.get('/api/folha/:year/:month', requireAuth, async (req, res) => {
     const prevAjudaCusto = {};
     for (const boardData of Object.values(prevFolha)) {
       for (const [empId, entry] of Object.entries(boardData.entries || {})) {
-        const extras     = (entry.extras     || []).filter(x => x.nome && x.valor);
+        // Premiação mensal é da campanha daquele mês: não vira sugestão do seguinte
+        const extras     = (entry.extras     || []).filter(x => x.nome && x.valor && !premiacaoMensal.RE_LINHA_FOLHA.test(x.nome));
         const extrasDesc = (entry.extrasDesc || []).filter(x => x.nome && x.valor);
         if (extras.length || extrasDesc.length)
           prevExtras[empId] = { extras, extrasDesc };
@@ -11731,6 +11733,8 @@ app.get('/api/folha/:year/:month', requireAuth, async (req, res) => {
       premiacaoSemanalDetalhe,
       premiacaoSemanalGer,
       premiacaoSemanalGerDetalhe,
+      // Campanha do mês (tela Premiações): linhas de extras por colaborador, só com o mês fechado
+      premiacaoMensal: premiacaoMensalParaFolha(db, year, month),
       prevExtras,
       prevAjudaCusto,
       ...(() => {
@@ -15589,6 +15593,73 @@ async function pautaImgApagar(id) {
 // GET /pauta — serve a página
 app.get('/pauta', requireEscritorioOrAdmin, (req, res) =>
   res.sendFile(path.join(__dirname, 'public', 'pauta.html')));
+
+// ── Premiação mensal por % sobre a meta (campanha do mês) ─────────────────────
+// Regras e cálculo em services/premiacaoMensal.js. Os números de loja e vendedor
+// saem das mesmas funções da pauta (pautaTotaisLoja / pautaVendedores): o % que a
+// gerente ouve na reunião é o % que decide o prêmio.
+function premiacaoMensalDoMes(db, y, m) {
+  const mk     = monthKey(y, m);
+  const mesFim = `${mk}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
+  const salva  = (db.premiacoesMensais || {})[mk] || null;
+  // Mês sem campanha salva: sugere a última salva (ou o padrão de dezembro)
+  const ultima = Object.keys(db.premiacoesMensais || {}).filter(k => k < mk).sort().pop();
+  const base   = salva || (ultima ? { ...db.premiacoesMensais[ultima], nome: '' } : {});
+  const { fechado } = pautaCorte(y, m, todayBRT());
+  const porId = new Map((db.employees || []).map(e => [e.id, e]));
+
+  const lojas = [], pessoas = [];
+  for (const board of PAUTA_BOARDS) {
+    const t = pautaTotaisLoja(db, y, m, board);
+    lojas.push({ board, label: BOARDS_LABEL[board] || board, meta: t.meta, venda: t.venda,
+      projecao: t.projecao, pct: t.pct, pctProj: t.pctProj });
+    const vend = new Map(pautaVendedores(db, y, m, board, null).map(v => [v.id, v]));
+    for (const e of pautaEquipeDoMes(db, y, m, board)) {
+      const orig = porId.get(e.id) || e;
+      const v = vend.get(e.id) || {};
+      pessoas.push({ id: e.id, nome: e.apelido || e.name, board, cargo: e.cargo || '',
+        isVendedor: e.isVendedor, omni: !!e.omniChannel,
+        meta: v.meta || 0, venda: v.venda || 0, projecao: v.projecao || null, pct: v.pct ?? null, pctProj: v.pctProj ?? null,
+        ativoNoFim: vinculoNoDia(orig, mesFim), naLojaNoFim: lojaNoDia(orig, mesFim) === board });
+    }
+  }
+  const r = premiacaoMensal.calcular({ lojas, pessoas, fechado, config: base });
+  return { ...r, mes: mk, salva: !!salva, ativa: !!salva && r.config.ativa };
+}
+
+// Linhas de extras da folha: só com a campanha salva e ativa e o mês fechado
+function premiacaoMensalParaFolha(db, y, m) {
+  const mk = monthKey(y, m);
+  const salva = (db.premiacoesMensais || {})[mk];
+  if (!salva || salva.ativa === false) return {};
+  try { return premiacaoMensal.linhasFolha(premiacaoMensalDoMes(db, y, m)); }
+  catch (e) { console.error('[premiação mensal] folha:', e.message); return {}; }
+}
+
+app.get('/premiacoes', requireEscritorioOrAdmin, (req, res) =>
+  res.sendFile(path.join(__dirname, 'public', 'premiacoes.html')));
+
+app.get('/api/premiacao-mensal/:year/:month', requireEscritorioOrAdmin, async (req, res) => {
+  try {
+    const y = parseInt(req.params.year), m = parseInt(req.params.month);
+    if (!(y > 2000) || !(m >= 1 && m <= 12)) return res.status(400).json({ error: 'Mês inválido' });
+    res.json(premiacaoMensalDoMes(await readDB(), y, m));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.put('/api/premiacao-mensal/:year/:month', requireEscritorioOrAdmin, async (req, res) => {
+  try {
+    const y = parseInt(req.params.year), m = parseInt(req.params.month);
+    if (!(y > 2000) || !(m >= 1 && m <= 12)) return res.status(400).json({ error: 'Mês inválido' });
+    const mk = monthKey(y, m);
+    const db = await readDB();
+    if (!db.premiacoesMensais) db.premiacoesMensais = {};
+    db.premiacoesMensais[mk] = { ...premiacaoMensal.normalizarConfig(req.body || {}),
+      salvaPor: req.session.user.username || req.session.user.name || '', salvaEm: new Date().toISOString() };
+    await writeDB(db, { caminhos: new Set([`premiacoesMensais.${mk}`]) });
+    res.json(premiacaoMensalDoMes(db, y, m));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 
 // GET /api/pautas/:year/:month — status de cada loja no mês (para o seletor)
 app.get('/api/pautas/:year/:month', requireEscritorioOrAdmin, async (req, res) => {

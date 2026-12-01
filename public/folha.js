@@ -487,6 +487,7 @@ let FP = {
   supervisorVendaMap: {}, supervisorMetaMap: {},
   premiacaoSemanal: {}, premiacaoSemanalDetalhe: {},
   premiacaoSemanalGer: {}, premiacaoSemanalGerDetalhe: {}, prevExtras: {},
+  premiacaoMensal: {},
   prevAjudaCusto: {},
   adiantamentos: {}, adiantamentosSemVinculo: [],
   faltasLoja: {}, faltasSemVinculo: [],
@@ -545,7 +546,8 @@ async function loadPeriod() {
     FP.premiacaoSemanalGer        = d.premiacaoSemanalGer        || {};
     FP.premiacaoSemanalGerDetalhe = d.premiacaoSemanalGerDetalhe || {};
     FP.prevExtras              = d.prevExtras              || {};
-    FP.prevAjudaCusto          = d.prevAjudaCusto          || {};
+    FP.premiacaoMensal         = d.premiacaoMensal         || {};
+    FP.prevAjudaCusto         = d.prevAjudaCusto          || {};
     FP.adiantamentos           = d.adiantamentos           || {};
     FP.adiantamentosSemVinculo = d.adiantamentosSemVinculo || [];
     FP.faltasLoja              = d.faltasLoja              || {};
@@ -807,6 +809,7 @@ function buildTotalForm(emps) {
            || _calc.premiacaoNaLoja !== r2(entry.premiacaoNaLoja || 0))) {
         entry = applyFora(defaultEntry(emp), emp, entry.fora);
       }
+      entry = corrigirPremiacaoMensal(entry, emp);
     }
     const _fb = foraBreakdown(entry, _ct);
     totalProv += entry.proventos      || 0;
@@ -1043,6 +1046,8 @@ function selectEmp(empId) {
   if (!encerrada && calcPremGer2 !== r2(entry.premiacaoBalanco || 0)) {
     entry = { ...entry, premiacaoBalanco: calcPremGer2 };
   }
+  // Premiação mensal (campanha do mês) que chegou depois de a folha ser gravada
+  if (!encerrada) entry = corrigirPremiacaoMensal(entry, emp);
   // premiacaoNaLoja não é remendado aqui de propósito: enquanto a entry gravada
   // não tiver o campo, o resumo da loja continua detectando a defasagem e
   // recalculando os proventos por defaultEntry. Quem grava é saveEntryFromForm.
@@ -1439,6 +1444,39 @@ function aplicarDadosLoja(entry, emp) {
   entry.liquido   = r2((entry.proventos || 0) - (entry.totalDescontos || 0));
   return entry;
 }
+// Premiação mensal (tela Premiações): com a campanha salva e o mês fechado, o
+// servidor manda as linhas de cada colaborador. Entram como extras na loja onde
+// ele estava no fim do mês; linhas antigas de premiação mensal (inclusive
+// sugestão do mês anterior) saem antes, para nunca duplicar.
+const RE_PREMIO_MENSAL = /^premia[çc][ãa]o mensal/i;
+function aplicarPremiacaoMensal(entry, emp) {
+  const linhas = (FP.premiacaoMensal?.[emp.id] || []).filter(x => !x.board || x.board === FP.board);
+  // Como no aplicarDadosLoja: o proventos do calcEntry não soma os extras, então
+  // a linha velha só sai da lista e a nova entra somando
+  const novas = linhas.map(x => ({ nome: x.nome, valor: r2(x.valor), _premMensal: true }));
+  entry.extras = [...(entry.extras || []).filter(x => !(x._premMensal || RE_PREMIO_MENSAL.test(x.nome || ''))), ...novas];
+  entry.proventos = r2((entry.proventos || 0) + novas.reduce((s, x) => s + x.valor, 0));
+  entry.liquido   = r2((entry.proventos || 0) - (entry.totalDescontos || 0));
+  return entry;
+}
+// Folha já gravada antes de o mês fechar (ou da campanha mudar): troca só as
+// linhas de premiação mensal, sem regerar a entry — os outros extras e ajustes à
+// mão ficam. Aqui o proventos gravado já soma os extras, então a linha velha desconta.
+const _assinPremMensal = arr => arr.map(x => `${x.nome}|${r2(x.valor)}`).sort().join('§');
+function premMensalDefasada(entry, emp) {
+  const atuais = (entry.extras || []).filter(x => x._premMensal || RE_PREMIO_MENSAL.test(x.nome || ''));
+  const devidas = (FP.premiacaoMensal?.[emp.id] || []).filter(x => !x.board || x.board === FP.board);
+  return _assinPremMensal(atuais) !== _assinPremMensal(devidas);
+}
+function corrigirPremiacaoMensal(entry, emp) {
+  if (!premMensalDefasada(entry, emp)) return entry;
+  const somaVelha = (entry.extras || []).filter(x => x._premMensal || RE_PREMIO_MENSAL.test(x.nome || ''))
+    .reduce((s, x) => s + r2(x.valor), 0);
+  const e = aplicarPremiacaoMensal({ ...entry, extras: [...(entry.extras || [])] }, emp);
+  e.proventos = r2(e.proventos - somaVelha);
+  e.liquido   = r2(e.proventos - (e.totalDescontos || 0));
+  return e;
+}
 function feriadoNota(emp) {
   const d = dadosLojaDe(emp);
   if (!d.feriados.length) return '';
@@ -1451,7 +1489,7 @@ function feriadoNota(emp) {
 // caminho que recria a entry: Gerar, férias, config. As datas seguem o
 // adiantamento: quem manda é o Loja em Ação, e o Gerar traz de lá.
 function defaultEntry(emp) {
-  const entry = aplicarDadosLoja(calcEntry(emp), emp);
+  const entry = aplicarPremiacaoMensal(aplicarDadosLoja(calcEntry(emp), emp), emp);
   const ant   = FP.folha[FP.board]?.entries?.[emp.id] || {};
   const valor = r2(ant.faltasValor || 0);
   const dias  = faltasDaLoja(emp);
