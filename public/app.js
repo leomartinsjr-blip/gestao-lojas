@@ -9151,7 +9151,10 @@ function _renderFuncPassagens(emp) {
   const lbl = b => _escHtml(BOARDS[b]?.label || b);
   const itens = [
     ...(emp?.passagens || []).map(p => ({ d: p.desligamento || '', t: `Trabalhou de ${fmt(p.admissao)} a ${fmt(p.desligamento)}${p.board ? ` · ${lbl(p.board)}` : ''}${p.cargo ? ` · ${_escHtml(p.cargo)}` : ''}` })),
-    ...(emp?.historicoLojas || []).map(h => ({ d: h.ate, t: `Na ${lbl(h.board)} até ${fmt(h.ate)}` })),
+    // troca de loja que coincide com o fim de uma passagem já aparece na linha da passagem
+    ...(emp?.historicoLojas || [])
+      .filter(h => !(emp.passagens || []).some(p => p.desligamento === h.ate && p.board === h.board))
+      .map(h => ({ d: h.ate, t: `Na ${lbl(h.board)} até ${fmt(h.ate)}` })),
   ].sort((a, b) => a.d.localeCompare(b.d));
   document.getElementById('funcPassagensWrap').style.display = itens.length ? '' : 'none';
   document.getElementById('funcPassagens').innerHTML = itens.map(i => `<li>${i.t}</li>`).join('');
