@@ -12722,7 +12722,7 @@ function _renderContagemLojaView(body) {
         <td class="ct-num">${it.min || '—'}</td>
         <td class="ct-num ct-alvo-col">${_embalAlvo(it) || '—'}</td>
         <td class="ct-num ct-mod">${it.modulo > 1 ? it.modulo : '—'}</td>
-        <td><input type="number" class="ct-input" data-key="${it.key}" min="0" max="99999" placeholder="0"></td>
+        <td><input type="number" class="ct-input ct-cont" data-key="${it.key}" min="0" max="99999" placeholder="0"></td>
         <td class="ct-num ct-falta" data-key="${it.key}">—</td>
         <td class="ct-num ct-pedir" data-key="${it.key}">—</td>
       </tr>`).join('');
@@ -12753,7 +12753,7 @@ function _renderContagemLojaView(body) {
 
   function recalc() {
     let totalItens = 0;
-    body.querySelectorAll('.ct-input').forEach(inp => {
+    body.querySelectorAll('.ct-cont').forEach(inp => {
       const it = byKey[inp.dataset.key];
       const preenchido = inp.value !== '';
       const s = _embalSugestao(it, inp.value);
@@ -12782,7 +12782,7 @@ function _renderContagemLojaView(body) {
       : 'Nada a repor até aqui.';
   }
 
-  body.querySelectorAll('.ct-input').forEach(inp => inp.addEventListener('input', recalc));
+  body.querySelectorAll('.ct-cont').forEach(inp => inp.addEventListener('input', recalc));
 
   // Estoque subiu sem entrega lançada: o servidor devolve o que subiu e a
   // contagem só sai depois de a loja lançar o que recebeu (ou confirmar que a
@@ -12833,7 +12833,7 @@ function _renderContagemLojaView(body) {
   async function salvar(confirmarAumento) {
     const contagem = {};
     let algum = false;
-    body.querySelectorAll('.ct-input').forEach(inp => {
+    body.querySelectorAll('.ct-cont').forEach(inp => {
       if (inp.value !== '') algum = true;
       contagem[inp.dataset.key] = Math.max(0, parseInt(inp.value) || 0);
     });
