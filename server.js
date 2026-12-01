@@ -4116,13 +4116,12 @@ app.post('/api/embalagens/contagem', requireAuth, async (req, res) => {
       contagem[it.key] = Math.max(0, Math.round(Number(v) || 0));
     }
     const hoje = todayBRT();
-    // Estoque subiu sem entrega lançada: não salva ainda. A loja lança o que
-    // recebeu (POST /api/embalagens/entrega/loja) e salva de novo, ou confirma
-    // que a contagem anterior estava errada.
+    // Estoque subiu sem entrega lançada: salva mesmo assim. Quem lança entrega
+    // de sacola é o escritório, não a loja. O aumento fica anotado na contagem
+    // e o consumo desses itens não é medido neste ciclo (medirConsumo pula
+    // valor negativo).
     const anteriorDia = ultimaContagem(db, board, hoje);
     const aumentos = aumentosSemEntrega(db, board, contagem, anteriorDia, hoje);
-    if (aumentos.length && !req.body.confirmarAumento)
-      return res.json({ bloqueado: 'aumento', aumentos, desde: anteriorDia.data });
     // Contar de novo no mesmo dia é corrigir a contagem, não fazer outra: a
     // anterior sai do histórico e a medição que ela gerou é desfeita, senão o
     // consumo seria suavizado duas vezes a partir do mesmo ciclo.
@@ -4148,7 +4147,7 @@ app.post('/api/embalagens/contagem', requireAuth, async (req, res) => {
       contagem,
       createdAt: new Date().toISOString(),
       createdBy: req.session.user.label || req.session.user.username,
-      // aumento sem entrega que a loja confirmou como erro da contagem anterior
+      // estoque que subiu sem entrega lançada (o escritório ainda não lançou)
       ...(aumentos.length ? { aumentoConfirmado: aumentos } : {}),
       // o que estava em uso antes desta contagem medir — para desfazer
       mixAntes: {
