@@ -12949,6 +12949,7 @@ function _estoqueGrupoHtml(g) {
   const linhas = g.todos || [];
   if (!linhas.length) return '';
   const lojas = g.boards;
+  const multi = lojas.length > 1;
   return `<div class="ct-ped-grupo">
     <div class="ct-ped-hdr">${_escHtml(g.label)}</div>
     <div class="ct-table-wrap">
@@ -12957,18 +12958,20 @@ function _estoqueGrupoHtml(g) {
           <tr><th>Item</th>
             ${lojas.map(b => `<th class="ct-th-loja">
               <span class="dash-store-dot" style="background:${BOARDS[b]?.color || 'var(--muted)'}"></span>${_escHtml(BOARDS[b]?.label || b)}</th>`).join('')}
-            <th>Rede</th></tr>
+            ${multi ? '<th>Total</th>' : ''}<th title="Alvo: quanto precisa ter para cobrir a cobertura + piso">Precisa ter</th></tr>
           <tr><th class="ct-th-sub">contado em</th>
             ${lojas.map(b => `<th class="ct-th-sub">${_contagemStatusHtml(b, g.contagens?.[b])}</th>`).join('')}
-            <th class="ct-th-sub"></th></tr>
+            ${multi ? '<th class="ct-th-sub"></th>' : ''}<th class="ct-th-sub"></th></tr>
         </thead>
         <tbody>
           ${linhas.map(l => {
             const rede = lojas.reduce((s, b) => s + (l.porLoja[b]?.estoque || 0), 0);
+            const alvo = g.centro?.[l.key]?.alvo;
             return `<tr>
               <td class="ct-nome">${_escHtml(l.nome)}</td>
               ${lojas.map(b => _estoqueCelula(l.porLoja[b])).join('')}
-              <td class="ct-num ct-est-rede">${rede || '—'}</td>
+              ${multi ? `<td class="ct-num ct-est-rede">${rede || '—'}</td>` : ''}
+              <td class="ct-num ct-est-alvo">${alvo > 0 ? alvo : '—'}</td>
             </tr>`;
           }).join('')}
         </tbody>
@@ -13048,7 +13051,7 @@ function _entregaFormHtml(g) {
 function _entregaListaHtml(g) {
   if (!g.entregas?.length) return '';
   const nomes = Object.fromEntries((g.todos || []).map(i => [i.key, i.nome]));
-  return `<details class="ct-ent-lista">
+  return `<details class="ct-ent-lista" open>
     <summary class="ct-ent-lista-hdr">Entregas lançadas (${g.entregas.length})</summary>
     ${g.entregas.map(e => `<div class="ct-ent-lote">
       <span class="ct-ent-data-tag">${(e.data || '').split('-').reverse().join('/')}</span>
@@ -13081,56 +13084,49 @@ async function _renderPedidoConsolidado(el, usarCache) {
   const data = _pedidoData;
   const recarregar = () => _renderPedidoConsolidado(el, true);
 
-  const html = (data.grupos || []).map(g => {
-    // A entrega não depende de haver pedido em aberto: o pedido é anual e
-    // chega parcelado meses depois, quando a tela já não mostra falta nenhuma.
-    const cabeca = `<div class="ct-ped-hdr">${_escHtml(g.label)}
-        ${g.semContagem.length ? `<span class="ct-ped-warn">⚠ sem contagem: ${g.semContagem.map(b => _escHtml(BOARDS[b]?.label || b)).join(', ')}</span>` : ''}
-        <button class="ct-entrega-btn" data-grupo="${g.key}">📥 Registrar entrega</button>
-      </div>`;
+  const loja = b => `<span class="dash-store-dot" style="background:${BOARDS[b]?.color || 'var(--muted)'}"></span>${_escHtml(BOARDS[b]?.label || b)}`;
+  const fmtN = n => Number(n || 0).toLocaleString('pt-BR');
 
-    if (!g.itens.length) {
-      const pend = g.semContagem.length
-        ? ` — falta a contagem de ${g.semContagem.map(b => _escHtml(BOARDS[b]?.label || b)).join(', ')}.`
-        : ' — nenhuma loja abaixo do mínimo.';
+  // Aba "O que pedir": só a compra. Quanto cada loja tem fica na aba Estoque;
+  // aqui cada loja mostra só quanto falta para ela chegar no alvo.
+  const html = (data.grupos || []).map(g => {
+    const aviso = g.semContagem.length
+      ? `<span class="ct-ped-warn">⚠ sem contagem: ${g.semContagem.map(b => _escHtml(BOARDS[b]?.label || b)).join(', ')} — o pedido fica incompleto</span>` : '';
+    const cabeca = `<div class="ct-ped-hdr">${_escHtml(g.label)} ${aviso}</div>`;
+    const aPedir = (g.itens || []).filter(i => i.pecas > 0);
+    if (!aPedir.length) {
       return `<div class="ct-ped-grupo">${cabeca}
-        <div class="ct-ped-vazio">Nada a pedir${pend}</div>
-        ${_entregaFormHtml(g)}${_entregaListaHtml(g)}</div>`;
+        <div class="ct-ped-vazio">✓ Nada a pedir agora${g.semContagem.length ? '' : ' — todas as lojas estão acima do alvo'}.</div></div>`;
     }
     const lojas = g.boards;
+    const temCod = aPedir.some(i => i.cod);
     return `<div class="ct-ped-grupo">
       ${cabeca}
       <div class="ct-table-wrap">
-        <table class="ct-table">
+        <table class="ct-table ct-ped-table">
           <thead>
             <tr>
-              <th>Item</th>${g.itens.some(i => i.cod) ? '<th>Cód.</th>' : ''}
-              ${lojas.map(b => `<th class="ct-th-loja ct-grp-start" title="Quanto falta para o alvo da loja; embaixo, o que ela tem hoje (última contagem + entregas depois dela)">
-                <span class="dash-store-dot" style="background:${BOARDS[b]?.color || 'var(--muted)'}"></span>${_escHtml(BOARDS[b]?.label || b)}</th>`).join('')}
-              <th>Necessidade</th><th>Pedir</th>
+              <th>Item</th>${temCod ? '<th>Cód.</th>' : ''}
+              <th class="ct-th-pedir">Pedir ao fornecedor</th>
+              ${lojas.map(b => `<th class="ct-th-loja ct-th-falta" title="Quanto falta para a loja chegar no alvo">${loja(b)}</th>`).join('')}
             </tr>
+            <tr><th class="ct-th-sub"></th>${temCod ? '<th class="ct-th-sub"></th>' : ''}<th class="ct-th-sub"></th>
+              <th class="ct-th-sub" colspan="${lojas.length}">quanto falta em cada loja</th></tr>
           </thead>
           <tbody>
-            ${g.itens.map(it => `<tr>
+            ${aPedir.map(it => `<tr>
               <td class="ct-nome">${_escHtml(it.nome)}</td>
-              ${g.itens.some(i => i.cod) ? `<td class="ct-num ct-cod-cell">${it.cod ? _escHtml(it.cod) : '—'}</td>` : ''}
+              ${temCod ? `<td class="ct-num ct-cod-cell">${it.cod ? _escHtml(it.cod) : '—'}</td>` : ''}
+              <td class="ct-num ct-pedir-cel">${it.modulo > 1
+                ? `<b>${fmtN(it.modulos)} módulos</b><span class="ct-pedir-det">${fmtN(it.pedido)} peças</span>`
+                : `<b>${fmtN(it.pecas)} peças</b>`}</td>
               ${lojas.map(b => {
                 const l = it.porLoja[b];
-                // Uma célula por loja: a FALTA (p/ o alvo) em destaque e, embaixo,
-                // o que a loja tem hoje — contagem + entregas lançadas depois dela.
-                const tem = l && l.estoque != null ? l.estoque : null;
-                const ent = it.entrega?.[b];
-                const quando = _fmtData(g.contagens?.[b]);
-                const titulo = tem == null ? ' title="Sem contagem"' : ` title="Contou ${l.contado} em ${quando}${l.entregue ? ` e recebeu ${l.entregue} depois` : ''}${l.alvo ? ` · alvo ${l.alvo} pç` : ''}${ent ? ` · entregar ${ent} pç aqui` : ''}"`;
-                if (tem == null) return `<td class="ct-num ct-loja-cel ct-grp-start"${titulo}>—</td>`;
-                return `<td class="ct-num ct-loja-cel ct-grp-start"${titulo}>`
-                     + (l.falta > 0 ? `<span class="ct-falta-col">${l.falta}</span>` : `<span class="ct-em-dia">ok</span>`)
-                     + `<span class="ct-tem-sub">tem ${tem}${l.entregue ? `<span class="ct-sobra">+${l.entregue}</span>` : ''}</span></td>`;
+                if (!l || l.estoque == null) return '<td class="ct-num ct-est-vazio" title="Sem contagem">—</td>';
+                return l.falta > 0
+                  ? `<td class="ct-num" title="Tem ${l.estoque}${l.alvo ? ` · alvo ${l.alvo}` : ''}">${fmtN(l.falta)}</td>`
+                  : `<td class="ct-num"><span class="ct-em-dia">ok</span></td>`;
               }).join('')}
-              <td class="ct-num">${it.pecas > 0 ? `<b>${it.pecas}</b>` : '—'}</td>
-              <td class="ct-num ct-pos">${it.pecas === 0
-                ? '<span class="ct-em-dia">nada a pedir</span>'
-                : `${it.modulo > 1 ? `${it.modulos} mód (${it.pedido})` : `${it.pecas} pç`}${it.sobra > 0 ? `<span class="ct-sobra">+${it.sobra}</span>` : ''}`}</td>
             </tr>`).join('')}
           </tbody>
         </table>
@@ -13141,36 +13137,37 @@ async function _renderPedidoConsolidado(el, usarCache) {
           ${g.transferencias.map(t => `<div class="ct-transf-linha">
             <span class="ct-transf-qtd">${t.qtd} pç</span>
             <span class="ct-transf-item">${_escHtml(t.nome)}</span>
-            <span class="ct-transf-rota">
-              <span class="dash-store-dot" style="background:${BOARDS[t.de]?.color || 'var(--muted)'}"></span>${_escHtml(BOARDS[t.de]?.label || t.de)}
-              <span class="ct-transf-seta">→</span>
-              <span class="dash-store-dot" style="background:${BOARDS[t.para]?.color || 'var(--muted)'}"></span>${_escHtml(BOARDS[t.para]?.label || t.para)}
-            </span>
+            <span class="ct-transf-rota">${loja(t.de)}<span class="ct-transf-seta">→</span>${loja(t.para)}</span>
           </div>`).join('')}
         </div>` : ''}
-      ${(() => {
-        const c = Object.values(g.centro || {}).filter(x => x.alvo > 0);
-        if (!c.length) return '';
-        return `<div class="ct-centro">Precisa estar disponível para o grupo (soma das lojas):
-          ${c.map(x => `<span class="ct-centro-item">${_escHtml(x.nome)} <b>${x.alvo}</b></span>`).join('')}</div>`;
-      })()}
-      ${_entregaFormHtml(g)}${_entregaListaHtml(g)}
     </div>`;
   }).join('');
 
   el.classList.remove('ct-total');
   el.innerHTML = html || '<div class="ct-ped-vazio">Nenhuma contagem registrada ainda.</div>';
   if (html) el.insertAdjacentHTML('beforeend', `<div class="ct-est-legenda ct-ped-legenda">
-    Em cada loja: <b>falta</b> para o alvo, e embaixo o que ela <b>tem</b> hoje. A necessidade soma as faltas e o módulo fecha uma vez só, no total do grupo.</div>`);
+    O pedido já fecha em módulos inteiros (arredondado para cima no total do grupo, não loja a loja). Passe o mouse num número para ver quanto a loja tem e o alvo dela.</div>`);
+
+  // Aba Entregas: o botão e o histórico por grupo. A entrega não depende de
+  // haver pedido em aberto — o pedido é anual e chega parcelado meses depois.
+  const ent = document.getElementById('ctEntregasBody') || el;
+  ent.classList.remove('ct-total');
+  ent.innerHTML = (data.grupos || []).map(g => `<div class="ct-ped-grupo">
+      <div class="ct-ped-hdr">${_escHtml(g.label)}
+        <button class="ct-entrega-btn" data-grupo="${g.key}">📥 Registrar entrega</button>
+      </div>
+      ${_entregaFormHtml(g)}
+      ${_entregaListaHtml(g) || (_entregaGrupo === g.key ? '' : '<div class="ct-ped-vazio">Nenhuma entrega lançada.</div>')}
+    </div>`).join('') || '<div class="ct-ped-vazio">Nenhuma contagem registrada ainda.</div>';
 
   // Mesma resposta serve às duas tabelas — não vale uma segunda chamada.
   _renderEstoqueRede();
 
-  el.querySelectorAll('.ct-entrega-btn').forEach(btn => btn.addEventListener('click', () => {
+  ent.querySelectorAll('.ct-entrega-btn').forEach(btn => btn.addEventListener('click', () => {
     _entregaGrupo = _entregaGrupo === btn.dataset.grupo ? null : btn.dataset.grupo;
     recarregar();
   }));
-  el.querySelectorAll('.ct-entrega-cancel').forEach(btn => btn.addEventListener('click', () => {
+  ent.querySelectorAll('.ct-entrega-cancel').forEach(btn => btn.addEventListener('click', () => {
     _entregaGrupo = null; recarregar();
   }));
 
@@ -13183,12 +13180,12 @@ async function _renderPedidoConsolidado(el, usarCache) {
       td.textContent = t || '—';
     });
   };
-  el.querySelectorAll('.ct-entrega-form').forEach(form => {
+  ent.querySelectorAll('.ct-entrega-form').forEach(form => {
     somaColunas(form);
     form.querySelectorAll('.ct-ent-qtd').forEach(i => i.addEventListener('input', () => somaColunas(form)));
   });
 
-  el.querySelectorAll('.ct-entrega-salvar').forEach(btn => btn.addEventListener('click', async () => {
+  ent.querySelectorAll('.ct-entrega-salvar').forEach(btn => btn.addEventListener('click', async () => {
     const form = btn.closest('.ct-entrega-form');
     const dataEnt = form.querySelector('.ct-ent-data')?.value;
     if (!dataEnt) { toast('Informe a data da entrega', true); return; }
@@ -13212,7 +13209,7 @@ async function _renderPedidoConsolidado(el, usarCache) {
     } catch (e) { toast('Erro: ' + e.message, true); btn.disabled = false; }
   }));
 
-  el.querySelectorAll('.ct-ent-del').forEach(btn => btn.addEventListener('click', async () => {
+  ent.querySelectorAll('.ct-ent-del').forEach(btn => btn.addEventListener('click', async () => {
     if (!confirm('Desfazer esta entrega? O consumo medido volta a não contar com ela.')) return;
     btn.disabled = true;
     try {
@@ -13389,23 +13386,44 @@ function _renderContagemAdminView(body) {
 
   function render() {
     const itens = _embalItens(sel);
+    // Quatro perguntas, quatro abas: o que comprar, quanto tem, o que chegou e
+    // como a conta é configurada. Antes ficava tudo empilhado numa tela só.
+    const abas = [
+      ['pedido',   '🧾 O que pedir'],
+      ['estoque',  '📦 Estoque e contagens'],
+      ['entregas', '📥 Entregas'],
+      ['ajustes',  '⚙️ Ajustes'],
+    ];
+    const vis = a => _embAba === a ? '' : ' hidden';
     body.innerHTML = `<div class="req-admin-wrap">
-      <div class="ct-admin-sec" id="ctPedidoSec">
-        <div class="ct-sec-top">
-          <div class="req-sec-hdr">🧾 Pedido consolidado — as Surfers compram num pedido só</div>
-          <a class="ct-export-btn" id="ctExportBtn" href="/api/embalagens/pedido/export">↓ Exportar Excel p/ o fornecedor</a>
-        </div>
-        ${_paramsBarHtml()}
-        <div class="ct-total" id="ctPedidoBody">Carregando…</div>
+      <div class="ct-abas">
+        ${abas.map(([k, l]) => `<button class="ct-aba${_embAba === k ? ' active' : ''}" data-aba="${k}">${l}</button>`).join('')}
       </div>
 
-      <div class="ct-admin-sec">
-        <div class="req-sec-hdr">📦 Estoque e contagens por loja — o que foi contado mais o que chegou depois</div>
+      <div class="ct-admin-sec ct-painel" data-painel="pedido"${vis('pedido')}>
+        <div class="ct-sec-top">
+          <div class="ct-painel-desc">Quanto comprar do fornecedor. As Surfers compram num pedido só; Tommy à parte.</div>
+          <a class="ct-export-btn" id="ctExportBtn" href="/api/embalagens/pedido/export">↓ Exportar Excel p/ o fornecedor</a>
+        </div>
+        <div class="ct-total" id="ctPedidoBody">Carregando…</div>
+        <details class="ct-params-det">
+          <summary>Mudar cobertura e piso do pedido (hoje: ${S.embalagens?.horizonteMeses ?? 3} + ${S.embalagens?.pisoMeses ?? 2} meses)</summary>
+          ${_paramsBarHtml()}
+        </details>
+      </div>
+
+      <div class="ct-admin-sec ct-painel" data-painel="estoque"${vis('estoque')}>
+        <div class="ct-painel-desc">Quanto cada loja tem hoje: o que ela contou mais o que chegou depois. Na linha de cima, quando cada loja contou pela última vez.</div>
         <div class="ct-total" id="ctEstoqueBody">Carregando…</div>
       </div>
 
-      <details class="ct-ajustes"${_ajustesAberto ? ' open' : ''}>
-        <summary class="req-sec-hdr ct-ajustes-sum">⚙️ Ajustes por loja — piso, divisão P/M/G, módulo e projeção do ano <span class="ct-ajustes-dica">abrir</span></summary>
+      <div class="ct-admin-sec ct-painel" data-painel="entregas"${vis('entregas')}>
+        <div class="ct-painel-desc">Lance aqui o que chegou do fornecedor em cada loja. É isso que permite medir o consumo real na contagem seguinte.</div>
+        <div class="ct-total" id="ctEntregasBody">Carregando…</div>
+      </div>
+
+      <div class="ct-ajustes ct-painel" data-painel="ajustes"${vis('ajustes')}>
+        <div class="ct-painel-desc">Piso, divisão P/M/G, módulo e projeção do ano — loja a loja.</div>
         <div class="req-board-chips">
           ${boards.map(b => `<button class="req-board-chip${sel === b ? ' active' : ''}" data-b="${b}" style="--rbc:${BOARDS[b]?.color || 'var(--muted)'}">${_escHtml(BOARDS[b]?.label || b)}</button>`).join('')}
         </div>
@@ -13446,10 +13464,14 @@ function _renderContagemAdminView(body) {
           <div class="req-sec-hdr">📈 Consumo projetado de ${_escHtml(BOARDS[sel]?.label || sel)} — o fim do ano se dimensiona sozinho</div>
           ${_projecaoHtml(sel)}
         </div>
-      </details>
+      </div>
     </div>`;
 
-    body.querySelector('.ct-ajustes')?.addEventListener('toggle', e => { _ajustesAberto = e.target.open; });
+    body.querySelectorAll('.ct-aba').forEach(btn => btn.addEventListener('click', () => {
+      _embAba = btn.dataset.aba;
+      body.querySelectorAll('.ct-aba').forEach(b => b.classList.toggle('active', b === btn));
+      body.querySelectorAll('.ct-painel').forEach(p => { p.hidden = p.dataset.painel !== _embAba; });
+    }));
 
     body.querySelectorAll('.req-board-chip').forEach(btn =>
       btn.addEventListener('click', () => { sel = btn.dataset.b; render(); }));
@@ -13543,9 +13565,9 @@ function _renderContagemAdminView(body) {
   render();
 }
 
-// Ajustes por loja ficam recolhidos: quem entra na tela quer o pedido e o
-// estoque; piso e mix se mexem de vez em quando. Lembra se estava aberto.
-let _ajustesAberto = false;
+// Aba aberta da tela de embalagens do admin. Lembra entre aberturas, para quem
+// volta da loja para lançar entrega não cair de novo no pedido.
+let _embAba = 'pedido';
 
 function _renderReqLojaView(body) {
   const board = S.user.board;
