@@ -12893,7 +12893,7 @@ function _renderContagemLojaView(body) {
     });
     const resumo = body.querySelector('#ctResumo');
     resumo.textContent = totalItens
-      ? `${totalItens} ${totalItens === 1 ? 'item precisa repor' : 'itens precisam repor'} — vão para a sugestão de requisição.`
+      ? `${totalItens} ${totalItens === 1 ? 'item precisa repor' : 'itens precisam repor'} — entram sozinhos no pedido da rede.`
       : 'Nada a repor até aqui.';
   }
 
@@ -12924,80 +12924,13 @@ function _renderContagemLojaView(body) {
       };
       _updateLojaAcaoBadge();
       renderDashboard();
-      const faltantes = (r.sugestao || []).filter(s => s.modulos > 0);
-      if (!faltantes.length) {
-        toast('Contagem salva ✓ Nenhum item abaixo do mínimo.');
-        _renderContagemLojaView(body);
-        return;
-      }
+      // A contagem basta: o pedido da rede sai dela (aba O que pedir do admin).
+      // Até 01/12/2026 havia um passo 2 que criava uma requisição de embalagem
+      // com a sugestão — duplicava a contagem e o admin apagava uma a uma.
       toast('Contagem salva ✓');
-      _renderContagemRevisao(body, board, r.contagem.id, faltantes);
-    } catch (e) { toast('Erro: ' + e.message, true); btn.disabled = false; }
-  }
-}
-
-// Passo 2 da contagem: a loja confere a sugestão e envia. A requisição de
-// embalagem nasce aqui, e só aqui — é o que garante que tudo o que a loja pede
-// passou por uma contagem e entra no pedido consolidado da rede.
-function _renderContagemRevisao(body, board, contagemId, faltantes) {
-  body.innerHTML = `<div class="req-form-wrap">
-    <div class="req-form-top">
-      <h3 class="req-form-title">Conferir e enviar — ${BOARDS[board]?.label || board}</h3>
-      <button class="req-link-btn" id="ctVoltarBtn">← Refazer contagem</button>
-    </div>
-    <div class="ct-alert ct-alert-ok">Contagem salva ✓ Abaixo é o que o sistema sugere pedir, em caixa fechada. Ajuste se precisar e envie.</div>
-    <div class="ct-table-wrap">
-      <table class="ct-table">
-        <thead><tr><th>Item</th><th>Tenho</th><th>Alvo</th><th>Pedir (pç)</th><th>Módulos</th></tr></thead>
-        <tbody>
-          ${faltantes.map(f => `<tr>
-            <td class="ct-nome">${_escHtml(f.nome)}${f.cod ? `<span class="ct-cod">${_escHtml(f.cod)}</span>` : ''}</td>
-            <td class="ct-num">${f.contado}</td>
-            <td class="ct-num">${f.alvo}</td>
-            <td><input type="number" class="ct-input ct-rev" data-nome="${_escHtml(f.nome)}" data-mod="${f.modulo}" min="0" max="99999" step="${f.modulo}" value="${f.pecas}"></td>
-            <td class="ct-num ct-rev-mod" data-nome="${_escHtml(f.nome)}">${f.modulo > 1 ? `${f.modulos} mód` : '—'}</td>
-          </tr>`).join('')}
-        </tbody>
-      </table>
-    </div>
-    <div class="req-section" style="margin-top:1rem">
-      <div class="req-sec-hdr">Observação (opcional)</div>
-      <textarea class="req-obs" id="ctRevObs" placeholder="Ex: urgente, acabou antes do previsto…" maxlength="500" rows="2"></textarea>
-    </div>
-    <div class="req-form-actions">
-      <button class="req-submit-btn" id="ctEnviarBtn">Enviar requisição</button>
-    </div>
-  </div>`;
-
-  body.querySelector('#ctVoltarBtn').addEventListener('click', () => _renderContagemLojaView(body));
-
-  body.querySelectorAll('.ct-rev').forEach(inp => inp.addEventListener('input', () => {
-    const mod = parseInt(inp.dataset.mod) || 1;
-    const v   = parseInt(inp.value) || 0;
-    const lbl = body.querySelector(`.ct-rev-mod[data-nome="${inp.dataset.nome}"]`);
-    if (lbl && mod > 1) lbl.textContent = v > 0 ? `${Math.ceil(v / mod)} mód` : '—';
-  }));
-
-  body.querySelector('#ctEnviarBtn').addEventListener('click', async () => {
-    const embalagens = {};
-    body.querySelectorAll('.ct-rev').forEach(inp => {
-      const q = parseInt(inp.value) || 0;
-      if (q > 0) embalagens[inp.dataset.nome] = q;
-    });
-    if (!Object.keys(embalagens).length) { toast('Nada a pedir — ajuste as quantidades', true); return; }
-    const btn = body.querySelector('#ctEnviarBtn');
-    btn.disabled = true;
-    try {
-      const req = await apiFetch('POST', '/api/requisicoes', {
-        embalagens, materiais: [], contagemId,
-        observacao: body.querySelector('#ctRevObs').value.trim(),
-      });
-      S.requisicoes = [...(S.requisicoes || []), req];
-      _updateLojaAcaoBadge();
-      toast('Requisição enviada ✓');
       _renderContagemLojaView(body);
     } catch (e) { toast('Erro: ' + e.message, true); btn.disabled = false; }
-  });
+  }
 }
 
 // Quanto cada loja tem HOJE de cada embalagem: o que ela contou mais o que foi
