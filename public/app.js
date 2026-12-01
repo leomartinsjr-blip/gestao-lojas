@@ -2975,7 +2975,7 @@ function _renderDayCardBody(body, dateStr) {
   const dayWeight = cardWeights[dateStr] ?? defW;
 
   const vendedores = S.employees.filter(e =>
-    isVend(e) && _vinculoNoDia(e, dateStr)
+    isVend(e) && _naLojaNoDia(e, e.board, dateStr)
   );
   const byBoard = {};
   for (const emp of vendedores) {
@@ -3233,7 +3233,7 @@ function _renderWeekendCardBody(body, dates) {
   // para que o divisor da meta continue certo em fins de semana já passados.
   const _wkStart = dates.reduce((a, b) => (b < a ? b : a));
   const _wkEnd   = dates.reduce((a, b) => (b > a ? b : a));
-  const _activeOn = (e, ds) => _vinculoNoDia(e, ds);
+  const _activeOn = (e, ds) => _naLojaNoDia(e, e.board, ds);
   const vendedores = (S.allEmployees || S.employees).filter(e =>
     isVend(e) && _vinculoNoPeriodo(e, _wkStart, _wkEnd)
   );
@@ -6868,14 +6868,13 @@ async function loadAndRenderDaily(board) {
   const body = PD.container;
   body.innerHTML = '<div style="text-align:center;padding:2.5rem;color:var(--muted)">Carregando…</div>';
   try {
-    const allEmps = await apiFetch('GET', '/api/employees');
-    // Exclui vendedores desligados ANTES do primeiro dia do mês visualizado
+    const allEmps = await apiFetch('GET', '/api/employees?historico=1');
+    // Exclui quem saiu da loja (desligado ou transferido) ANTES do primeiro dia do mês
     const _firstOfMonth = `${PD.year}-${String(PD.month).padStart(2,'0')}-01`;
     PD.employees  = allEmps.filter(e =>
-      e.board === board &&
       isVend(e) &&
-      !_saiuAntesDe(e, _firstOfMonth)
-    );
+      _naLojaNoPeriodo(e, board, _firstOfMonth, '')
+    ).map(e => e.board === board ? e : { ...e, board, boardAtual: e.boardAtual || e.board });
     PD.weights       = await apiFetch('GET', `/api/weights/${PD.year}/${PD.month}${board === 'site' ? '?board=site' : ''}`);
     PD.fluxo         = await apiFetch('GET', `/api/storefluxo/${PD.year}/${PD.month}/${board}`);
     PD.boardSettings = await apiFetch('GET', '/api/board-settings');
@@ -7038,7 +7037,7 @@ function sellerDayGoal({ dateStr, dayWeight, metaLoja, onVacation, boardVendors,
   if (metaLoja > 0) {
     const nActive = Math.max(1, (boardVendors || []).filter(e =>
       !e.omniChannel &&
-      _vinculoNoDia(e, dateStr) &&
+      _naLojaNoDia(e, e.board, dateStr) &&
       !((vsalesForMonth?.[e.id]?.meta?.vacationDays) || []).includes(dateStr)
     ).length);
     return { goal: metaLoja * dayWeight / 100 / nActive, nActive, isVacation: false };
@@ -7057,7 +7056,7 @@ function computeSellerDayGoals(empId) {
   for (let d = 1; d <= days; d++) {
     const dateStr = `${year}-${String(month).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
     // Fora da janela de admissão/desligamento do próprio vendedor → sem meta naquele dia
-    const empActiveOnDate = !emp || _vinculoNoDia(emp, dateStr);
+    const empActiveOnDate = !emp || _naLojaNoDia(emp, PD.board, dateStr);
     goals[dateStr] = sellerDayGoal({
       dateStr,
       dayWeight:      PD.weights[dateStr] ?? defW,
@@ -7765,7 +7764,8 @@ async function loadFolgasData() {
       apiFetch('GET', `/api/folgas/${FC.year}/${FC.month}`),
       apiFetch('GET', '/api/ausencias'),
     ]);
-    FC.employees = emps;
+    const _fcMk = `${FC.year}-${String(FC.month).padStart(2, '0')}`;
+    FC.employees = emps.map(e => _comLojaDoMes(e, _fcMk));
     FC.folgas    = folgas;
     FC.ausencias = ausencias;
     updateFolgasLabel();
@@ -7941,9 +7941,8 @@ async function _renderDadosFolha(body, board, year, month, empsList) {
   const _mesIni = `${year}-${String(month).padStart(2,'0')}-01`;
   const _mesFim = `${year}-${String(month).padStart(2,'0')}-${String(new Date(year, month, 0).getDate()).padStart(2,'0')}`;
   const boardEmps = sourceEmps.filter(e => {
-    if (e.board !== board) return false;
     if (e.inativo && !e.desligamento) return false;
-    return _vinculoNoPeriodo(e, _mesIni, _mesFim);
+    return _naLojaNoPeriodo(e, board, _mesIni, _mesFim);
   });
   const boardLabel = BOARDS[board]?.label || board;
   const monthLabel = `${MONTHS_PT[month-1]} ${year}`;
@@ -8715,7 +8714,7 @@ function calcWeekKpis(emp, week, extraData) {
   // (sellerDayGoal só zera por férias; sem isso, um vendedor desligado no meio da semana
   // continuava recebendo fatia da meta nos dias após sair, só porque o divisor nActive
   // dos outros dias ainda usa a mesma fórmula).
-  const empActiveOnDate = ds => _vinculoNoDia(emp, ds);
+  const empActiveOnDate = ds => _naLojaNoDia(emp, emp.board, ds);
   let weekWeightSum = 0;
   let autoMeta = 0;
   for (const ds of dates) {
@@ -9139,10 +9138,23 @@ function _renderFuncPassagens(emp) {
   if (podeReadmitir) document.getElementById('funcReadmissao').min = (() => {
     const d = new Date(emp.desligamento + 'T12:00:00'); d.setDate(d.getDate() + 1); return d.toISOString().slice(0, 10);
   })();
-  const ps = (emp?.passagens || []);
-  document.getElementById('funcPassagensWrap').style.display = ps.length ? '' : 'none';
-  document.getElementById('funcPassagens').innerHTML = ps.map(p =>
-    `<li>${fmt(p.admissao)} a ${fmt(p.desligamento)}${p.board && p.board !== emp.board ? ` · ${_escHtml(BOARDS[p.board]?.label || p.board)}` : ''}${p.cargo ? ` · ${_escHtml(p.cargo)}` : ''}</li>`).join('');
+  const lojaSel = document.getElementById('funcReadmLoja');
+  lojaSel.innerHTML = Object.entries(BOARDS)
+    .filter(([k]) => k !== 'admin' && k !== 'escritorio')
+    .map(([k, v]) => `<option value="${k}" ${emp?.board === k ? 'selected' : ''}>${v.label}</option>`).join('');
+  lojaSel.disabled = !!S.user?.board;
+  // transferência: some ao abrir, aparece quando a loja do select muda
+  document.getElementById('funcTransfWrap').style.display = 'none';
+  document.getElementById('funcTransfData').value = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
+  document.getElementById('funcTransfCorrecao').checked = false;
+  // histórico: passagens (admissão a desligamento) e trocas de loja, por data
+  const lbl = b => _escHtml(BOARDS[b]?.label || b);
+  const itens = [
+    ...(emp?.passagens || []).map(p => ({ d: p.desligamento || '', t: `Trabalhou de ${fmt(p.admissao)} a ${fmt(p.desligamento)}${p.board ? ` · ${lbl(p.board)}` : ''}${p.cargo ? ` · ${_escHtml(p.cargo)}` : ''}` })),
+    ...(emp?.historicoLojas || []).map(h => ({ d: h.ate, t: `Na ${lbl(h.board)} até ${fmt(h.ate)}` })),
+  ].sort((a, b) => a.d.localeCompare(b.d));
+  document.getElementById('funcPassagensWrap').style.display = itens.length ? '' : 'none';
+  document.getElementById('funcPassagens').innerHTML = itens.map(i => `<li>${i.t}</li>`).join('');
 }
 
 async function readmitirFuncionario() {
@@ -9156,7 +9168,7 @@ async function readmitirFuncionario() {
   const btn = document.getElementById('funcReadmitirBtn');
   btn.disabled = true;
   try {
-    const novo = await apiFetch('POST', `/api/employees/${id}/readmitir`, { admissao });
+    const novo = await apiFetch('POST', `/api/employees/${id}/readmitir`, { admissao, board: document.getElementById('funcReadmLoja').value });
     const idx = FE.employees.findIndex(e => e.id === id);
     if (idx !== -1) FE.employees[idx] = { ...novo, foto: FE.employees[idx].foto };
     renderFuncionariosTable();
@@ -9392,6 +9404,12 @@ async function saveFuncionario() {
   btn.disabled = true;
   try {
     const body = { name, apelido, board, cpf, nascimento, microvixCod, admissao, admissaoContrato, contrato1, contrato2, cargo, banco, conta, isVendedor, omniChannel, inativo, desligamento, supervisedBoards };
+    const _orig = FE.editingId ? FE.employees.find(e => e.id === FE.editingId) : null;
+    if (_orig && _orig.board !== board) {
+      body.correcaoLoja = document.getElementById('funcTransfCorrecao').checked;
+      body.transferenciaData = document.getElementById('funcTransfData').value;
+      if (!body.correcaoLoja && !body.transferenciaData) { toast('Informe a partir de quando está na loja nova', true); btn.disabled = false; return; }
+    }
     if (fotoRemoved) body.foto = '';
     let emp;
     if (FE.editingId) {
@@ -9482,6 +9500,10 @@ function initFuncionariosModal() {
     _updateFotoPreview(null);
   });
   document.getElementById('funcReadmitirBtn').addEventListener('click', readmitirFuncionario);
+  document.getElementById('funcBoard').addEventListener('change', e => {
+    const orig = FE.editingId ? FE.employees.find(x => x.id === FE.editingId) : null;
+    document.getElementById('funcTransfWrap').style.display = (orig && orig.board !== e.target.value) ? '' : 'none';
+  });
   document.getElementById('funcInativo').addEventListener('change', e => {
     document.getElementById('funcDesligamentoWrap').style.display = e.target.checked ? '' : 'none';
     _updateFotoPreview(null);
@@ -12750,6 +12772,48 @@ function _vinculoNoPeriodo(e, ini, fim) {
 }
 function _saiuAntesDe(e, ds) {
   return _periodosDoVinculo(e).every(p => p.desligamento && p.desligamento < ds);
+}
+// Histórico de lojas (mesma regra do servidor): e.historicoLojas = [{board, ate}].
+// e.boardAtual existe quando o cadastro veio com a loja do mês no lugar de board.
+function _addDiaStr(ds, n) {
+  const d = new Date(ds + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10);
+}
+function _trechosDeLoja(e) {
+  const hist = (Array.isArray(e.historicoLojas) ? e.historicoLojas : [])
+    .filter(h => h && h.board && h.ate).slice().sort((a, b) => a.ate.localeCompare(b.ate));
+  const out = []; let ini = '';
+  for (const h of hist) { out.push({ board: h.board, ini, fim: h.ate }); ini = _addDiaStr(h.ate, 1); }
+  out.push({ board: e.boardAtual || e.board, ini, fim: '' });
+  return out;
+}
+function _lojaNoDia(e, ds) {
+  return (_trechosDeLoja(e).find(t => (!t.ini || t.ini <= ds) && (!t.fim || t.fim >= ds)) || {}).board || e.board;
+}
+function _naLojaNoDia(e, board, ds, admOverride) {
+  return _lojaNoDia(e, ds) === board && _vinculoNoDia(e, ds, admOverride);
+}
+function _naLojaNoPeriodo(e, board, ini, fim) {
+  return _trechosDeLoja(e).some(t => {
+    if (t.board !== board) return false;
+    const a = !t.ini || (ini && t.ini < ini) ? ini : t.ini;
+    const b = !t.fim || (fim && t.fim > fim) ? fim : t.fim;
+    if (a && b && a > b) return false;
+    return _vinculoNoPeriodo(e, a || '0000-01-01', b || '9999-12-31');
+  });
+}
+// Cadastro com a loja do mês (onde passou mais dias), igual ao servidor.
+function _comLojaDoMes(e, mk) {
+  if (!Array.isArray(e.historicoLojas) || !e.historicoLojas.length || e.boardAtual) return e;
+  const [y, m] = mk.split('-').map(Number);
+  const dias = {};
+  for (let d = 1; d <= new Date(y, m, 0).getDate(); d++) {
+    const ds = `${mk}-${String(d).padStart(2, '0')}`;
+    if (!_vinculoNoDia(e, ds)) continue;
+    const b = _lojaNoDia(e, ds); dias[b] = (dias[b] || 0) + 1;
+  }
+  let best = e.board, max = 0;
+  for (const [b, q] of Object.entries(dias)) if (q >= max) { best = b; max = q; }
+  return best === e.board ? e : { ...e, board: best, boardAtual: e.board };
 }
 
 function _renderContagemLojaView(body) {

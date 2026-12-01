@@ -2479,7 +2479,8 @@ td.wk-td.kpi-neg,  .ds-table td.kpi-neg,  .perf-proj-table td.kpi-neg  { backgro
 .func-name-main { font-weight: 600; font-size: .84rem; }
 .func-name-sub  { font-size: .72rem; color: var(--muted); margin-top: .1rem; }
 .func-td-muted  { color: var(--text2); font-size: .8rem; }
-.func-readmitir, .func-passagens { grid-column: 1 / -1; }
+.func-readmitir, .func-passagens, .func-transf { grid-column: 1 / -1; }
+.func-transf-corr { margin-top: .4rem; font-size: .8rem; }
 .func-readmitir-row { display: flex; gap: .5rem; align-items: center; }
 .func-readmitir-row input { flex: 1; min-width: 0; }
 .func-readmitir-hint { display: block; font-size: .72rem; color: var(--text2); margin-top: .3rem; }

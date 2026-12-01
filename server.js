@@ -1745,7 +1745,8 @@ app.get('/api/init', requireAuth, async (req, res) => {
     const isAdminOrEscritorio = !board && !isSupervisor || board === 'escritorio';
 
     // Employees — sem foto para reduzir tamanho da resposta (fotos carregam em background)
-    const allEmps = db.employees || [];
+    // Cada cadastro com a loja em que a pessoa estava no mês consultado
+    const allEmps = (db.employees || []).map(e => comLojaDoMes(e, mk));
     const stripFoto = e => { const { foto, ...rest } = e; return rest; };
     const employees = isSupervisor
       ? allEmps.filter(e => userLojas.includes(e.board)).map(stripFoto)
@@ -1904,7 +1905,9 @@ app.get('/api/employees', requireAuth, async (req, res) => {
     const emps   = (db.employees || []).map(e => photos[e.id] ? { ...e, foto: photos[e.id] } : e);
     const { board } = req.session.user;
     const isAdminOrEscritorio = !board || board === 'escritorio';
-    res.json(isAdminOrEscritorio ? emps : emps.filter(e => e.board === board));
+    // ?historico=1: inclui quem já passou pela loja (planilha de meses antigos)
+    const daLoja = req.query.historico ? (e => passouPelaLoja(e, board)) : (e => e.board === board);
+    res.json(isAdminOrEscritorio ? emps : emps.filter(daLoja));
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -1975,6 +1978,20 @@ app.put('/api/employees/:id', requireAuth, async (req, res) => {
     if (foto === '') await writePhoto(id, null);
     const manter = (val, campo) => val !== undefined ? (parseFloat(val) || 0) : (db.employees[idx][campo] || 0);
     const antes = { ...db.employees[idx] };
+    // Mudou de loja: o passado fica gravado em historicoLojas, a não ser que
+    // seja só correção de cadastro. transferenciaData = primeiro dia na loja nova.
+    let historicoLojas = antes.historicoLojas || [];
+    const mesesTransf = [];
+    if (antes.board && board !== antes.board && !req.body.correcaoLoja) {
+      const inicio = /^\d{4}-\d{2}-\d{2}$/.test(req.body.transferenciaData || '') ? req.body.transferenciaData : todayBRT();
+      const ate = _addDia(inicio, -1);
+      const ultimo = historicoLojas.reduce((m, h) => (h.ate > m ? h.ate : m), '');
+      if (ultimo && ate <= ultimo)
+        return res.status(400).json({ error: `A transferência tem de ser depois da última troca de loja (${ultimo.split('-').reverse().join('/')})` });
+      historicoLojas = [...historicoLojas, { board: antes.board, ate,
+        registradoEm: new Date().toISOString(), registradoPor: req.session.user.label || req.session.user.username }];
+      mesesTransf.push(...mesesAteHoje(inicio));
+    }
     db.employees[idx] = {
       ...db.employees[idx], name: name.trim(), board,
       apelido: apelido || '',
@@ -1999,8 +2016,9 @@ app.put('/api/employees/:id', requireAuth, async (req, res) => {
       inativo: inativo === true || inativo === 'true',
       desligamento: desligamento || '',
       supervisedBoards: Array.isArray(supervisedBoards) ? supervisedBoards : (db.employees[idx].supervisedBoards || []),
+      ...(historicoLojas.length ? { historicoLojas } : {}),
     };
-    redistribuirAposCadastro(db, antes, db.employees[idx]);
+    redistribuirAposCadastro(db, antes, db.employees[idx], mesesTransf);
     await writeDB(db);
     res.json(db.employees[idx]);
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -2030,8 +2048,14 @@ app.post('/api/employees/:id/readmitir', requireAuth, async (req, res) => {
       registradoEm: new Date().toISOString(),
       registradoPor: req.session.user.label || req.session.user.username,
     };
+    // voltou para outra loja: a loja antiga fica no histórico até o desligamento
+    const historicoLojas = (board && board !== emp.board)
+      ? [...(emp.historicoLojas || []), { board: emp.board, ate: emp.desligamento,
+          registradoEm: passagem.registradoEm, registradoPor: passagem.registradoPor }]
+      : emp.historicoLojas;
     db.employees[idx] = {
       ...emp,
+      ...(historicoLojas ? { historicoLojas } : {}),
       passagens: [...(emp.passagens || []), passagem],
       // contrato de experiência fica como estava: quem decide se o novo período
       // tem experiência é o escritório, editando o cadastro depois
@@ -2278,7 +2302,7 @@ function redistribuirMetaLoja(db, board, y, m) {
   if (!(metaLoja > 0)) return false;
   const first = `${mk}-01`;
   const emps = (db.employees || []).filter(e =>
-    e.board === board && e.isVendedor !== false && !saiuAntesDe(e, first));
+    e.isVendedor !== false && naLojaNoPeriodo(e, board, first, ''));
   if (!emps.length) return false;
   const days = new Date(y, m, 0).getDate();
   const defW = +(100 / days).toFixed(6);
@@ -2288,11 +2312,11 @@ function redistribuirMetaLoja(db, board, y, m) {
   const total = {};
   for (let d = 1; d <= days; d++) {
     const ds = `${mk}-${String(d).padStart(2, '0')}`;
-    const nActive = Math.max(1, emps.filter(e => !e.omniChannel && vinculoNoDia(e, ds) &&
+    const nActive = Math.max(1, emps.filter(e => !e.omniChannel && naLojaNoDia(e, board, ds) &&
       !vac(e.id).includes(ds)).length);
     const metaDia = metaLoja * (pesos[ds] ?? defW) / 100 / nActive;
     for (const e of emps) {
-      const ativo = vinculoNoDia(e, ds);
+      const ativo = naLojaNoDia(e, board, ds);
       if (e.omniChannel || !ativo || vac(e.id).includes(ds)) continue;
       total[e.id] = (total[e.id] || 0) + metaDia;
     }
@@ -2328,17 +2352,88 @@ function saiuAntesDe(e, ds) {
   return periodosDoVinculo(e).every(p => p.desligamento && p.desligamento < ds);
 }
 
+// ── Histórico de lojas ────────────────────────────────────────────────────
+// emp.historicoLojas = [{ board, ate }]: esteve na loja `board` até o dia
+// `ate` (inclusive). Depois do último `ate` vale emp.board. Assim quem mudou
+// de loja (transferência ou readmissão em outra loja) continua aparecendo na
+// loja antiga nos meses em que trabalhou lá.
+function _addDia(ds, n) {
+  const d = new Date(ds + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10);
+}
+function trechosDeLoja(e) {
+  const hist = (Array.isArray(e.historicoLojas) ? e.historicoLojas : [])
+    .filter(h => h && h.board && h.ate).slice().sort((a, b) => a.ate.localeCompare(b.ate));
+  const out = []; let ini = '';
+  for (const h of hist) { out.push({ board: h.board, ini, fim: h.ate }); ini = _addDia(h.ate, 1); }
+  out.push({ board: e.boardAtual || e.board, ini, fim: '' });
+  return out;
+}
+function lojaNoDia(e, ds) {
+  return (trechosDeLoja(e).find(t => (!t.ini || t.ini <= ds) && (!t.fim || t.fim >= ds)) || {}).board || e.board;
+}
+function passouPelaLoja(e, board) {
+  return trechosDeLoja(e).some(t => t.board === board);
+}
+// Na empresa E nessa loja no dia.
+function naLojaNoDia(e, board, ds, admOverride) {
+  return lojaNoDia(e, ds) === board && vinculoNoDia(e, ds, admOverride);
+}
+// Teve algum dia na loja dentro de [ini, fim] (fim vazio = sem limite).
+function naLojaNoPeriodo(e, board, ini, fim) {
+  return trechosDeLoja(e).some(t => {
+    if (t.board !== board) return false;
+    const a = !t.ini || (ini && t.ini < ini) ? ini : t.ini;
+    const b = !t.fim || (fim && t.fim > fim) ? fim : t.fim;
+    if (a && b && a > b) return false;
+    return vinculoNoPeriodo(e, a || '0000-01-01', b || '9999-12-31');
+  });
+}
+// Loja do mês: onde passou mais dias do mês (empate fica com a mais recente).
+// Sem vínculo no mês, a loja atual.
+function lojaDoMes(e, mk) {
+  if (!Array.isArray(e.historicoLojas) || !e.historicoLojas.length) return e.board;
+  if (e.boardAtual) return e.board;   // já projetado
+  const [y, m] = mk.split('-').map(Number);
+  const n = new Date(y, m, 0).getDate();
+  const dias = {};
+  for (let d = 1; d <= n; d++) {
+    const ds = `${mk}-${String(d).padStart(2, '0')}`;
+    if (!vinculoNoDia(e, ds)) continue;
+    const b = lojaNoDia(e, ds); dias[b] = (dias[b] || 0) + 1;
+  }
+  let best = e.board, max = 0;
+  for (const [b, q] of Object.entries(dias)) if (q >= max) { best = b; max = q; }
+  return best;
+}
+// O cadastro como era no mês: board trocado pela loja do mês.
+function comLojaDoMes(e, mk) {
+  const b = lojaDoMes(e, mk);
+  // boardAtual guarda a loja de hoje: trechosDeLoja precisa dela
+  return b === e.board ? e : { ...e, board: b, boardAtual: e.board };
+}
+
 // Meses a refazer quando muda loja, admissão, desligamento, vendedor ou Omni:
 // os meses das datas de admissão e desligamento (antes e depois da mudança),
 // o mês corrente e o próximo. Só mexe em mês com Meta da Loja cadastrada.
-function redistribuirAposCadastro(db, antes, depois) {
+function mesesAteHoje(inicio) {
+  const out = [];
+  const fim = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 7);
+  let [y, m] = inicio.slice(0, 7).split('-').map(Number);
+  for (let i = 0; i < 36; i++) {
+    const mk = `${y}-${String(m).padStart(2, '0')}`;
+    if (mk > fim) break;
+    out.push(mk); m++; if (m > 12) { m = 1; y++; }
+  }
+  return out;
+}
+function redistribuirAposCadastro(db, antes, depois, mesesExtra = []) {
   const pega = e => e ? { board: e.board, adm: e.admissao || '', desl: e.desligamento || '',
     vend: e.isVendedor !== false, omni: !!e.omniChannel } : null;
   const a = pega(antes), d = pega(depois);
   const mudouDatas = !a || !d || a.adm !== d.adm || a.desl !== d.desl;
   const mudouResto = !a || !d || a.board !== d.board || a.vend !== d.vend || a.omni !== d.omni;
-  if (!mudouDatas && !mudouResto) return [];
-  const meses = new Set();
+  if (!mudouDatas && !mudouResto && !mesesExtra.length) return [];
+  const meses = new Set(mesesExtra);
   for (const x of [a, d]) if (x) for (const dt of [x.adm, x.desl])
     if (/^\d{4}-\d{2}/.test(dt)) meses.add(dt.slice(0, 7));
   // Mês corrente e o próximo (se a meta dele já foi lançada) sempre entram:
@@ -2709,8 +2804,8 @@ app.get('/api/perf-monthly-total/:board/:year/:month', requireAuth, async (req, 
 // (desligado antes do mês fica de fora).
 function vendedoresDoFechamento(db, board, y, m) {
   const primeiro = `${y}-${String(m).padStart(2, '0')}-01`;
-  return (db.employees || []).filter(e => e.board === board && e.isVendedor !== false
-    && !saiuAntesDe(e, primeiro));
+  return (db.employees || []).filter(e => e.isVendedor !== false
+    && naLojaNoPeriodo(e, board, primeiro, '')).map(e => e.board === board ? e : { ...e, board, boardAtual: e.board });
 }
 
 // Nome da aba de cada vendedor. O Excel recusa nome com * ? : \ / [ ], com
@@ -3033,8 +3128,8 @@ app.get('/api/excel-vendedor/:year/:month/:board', requireAuth, async (req, res)
 
     const isVendedor = e => e.isVendedor !== false;
     const firstOfMonth = `${y}-${pad(m)}-01`;
-    const emps = (db.employees || []).filter(e => e.board === board && isVendedor(e) &&
-      !saiuAntesDe(e, firstOfMonth));
+    const emps = (db.employees || []).filter(e => isVendedor(e) &&
+      naLojaNoPeriodo(e, board, firstOfMonth, '')).map(e => e.board === board ? e : { ...e, board, boardAtual: e.board });
     const abasVend = abasDoFechamento(emps);
 
     // Config (metaLoja/pesos) por mês, com cache — dias de semanas incompletas
@@ -4792,7 +4887,7 @@ function adiantamentosDoMes(db, year, month) {
     if (!String(a.createdAt || '').startsWith(mk)) continue;
     const emp = a.empId
       ? (db.employees || []).find(e => e.id === a.empId)
-      : (db.employees || []).find(e => e.board === a.board && _adiNomeIgual(e, a.colaborador));
+      : (db.employees || []).find(e => passouPelaLoja(e, a.board) && _adiNomeIgual(e, a.colaborador));
     if (!emp) { semVinculo.push({ id: a.id, board: a.board, colaborador: a.colaborador, valor: a.valor }); continue; }
     if (!porEmp[emp.id]) porEmp[emp.id] = { total: 0, itens: [] };
     porEmp[emp.id].total = Math.round((porEmp[emp.id].total + (a.valor || 0)) * 100) / 100;
@@ -4861,8 +4956,8 @@ function _diasSemPremio(db, employees, inicio, fim) {
 function _empDoLancamento(db, board, mk, id, nome) {
   const emps = db.employees || [];
   if (id) { const e = emps.find(x => x.id === id); if (e) return e; }
-  const iguais = emps.filter(e => e.board === board && _adiNomeIgual(e, nome));
-  const noMes = e => !(e.inativo && !e.desligamento) && vinculoNoPeriodo(e, `${mk}-01`, `${mk}-31`);
+  const iguais = emps.filter(e => passouPelaLoja(e, board) && _adiNomeIgual(e, nome));
+  const noMes = e => !(e.inativo && !e.desligamento) && naLojaNoPeriodo(e, board, `${mk}-01`, `${mk}-31`);
   return iguais.find(noMes) || iguais[0];
 }
 
@@ -10282,7 +10377,7 @@ app.get('/api/indeva/:board/horarios', requireAuth, async (req, res) => {
 
     const fontes = { ...(store.historico || {}) };
     fontes[store.date] = { atendimentos: store.atendimentos, eventos: store.eventos };
-    const vendedores = (db.employees || []).filter(e => e.board === board && e.isVendedor !== false);
+    const vendedores = (db.employees || []).filter(e => passouPelaLoja(e, board) && e.isVendedor !== false);
     const folgas = new Set((db.folgas || []).map(f => `${f.employeeId}|${f.date}`));
 
     const out = [];
@@ -10314,7 +10409,7 @@ app.get('/api/indeva/:board/horarios', requireAuth, async (req, res) => {
         for (let h = r.min; h <= r.max; h++) H(String(h).padStart(2, '0')).pres++;
       // Escalados = vendedores com vínculo ativo no dia e sem folga lançada
       const escalados = vendedores.filter(e =>
-        vinculoNoDia(e, date) &&
+        naLojaNoDia(e, board, date) &&
         !(e.inativo && !e.desligamento) && !folgas.has(`${e.id}|${date}`)
       ).length;
       out.push({
@@ -11268,7 +11363,7 @@ function folhaEmployeesDoMes(db, year, month) {
     if (savedEmpIds.has(e.id)) return true;
     if (e.inativo && !e.desligamento) return false;
     return vinculoNoMes(e);
-  });
+  }).map(e => comLojaDoMes(e, mk));   // a folha do mês sai pela loja daquele mês
   return employees;
 }
 
@@ -11381,21 +11476,23 @@ function calcPremiacaoSemanal(db, year, month, employees) {
   const allVendByBoard = {};
   for (const emp of (db.employees || [])) {
     if (!isVend(emp)) continue;
-    if (!allVendByBoard[emp.board]) allVendByBoard[emp.board] = [];
-    allVendByBoard[emp.board].push(emp);
+    // em todas as lojas por onde passou; o dia a dia filtra por naLojaNoDia
+    for (const b of new Set(trechosDeLoja(emp).map(t => t.board))) {
+      if (!allVendByBoard[b]) allVendByBoard[b] = [];
+      allVendByBoard[b].push(emp);
+    }
   }
   const vacDaysMk    = (empId, board, mkX) => vsalesAll[`${mkX}-${board}-${empId}`]?.meta?.vacationDays || [];
-  const ativoNoDia   = (emp, ds) => vinculoNoDia(emp, ds);
   const sellerDayGoal = (emp, board, ds) => {
     if (emp.omniChannel) return 0;                    // canal Omni não divide meta
-    if (!ativoNoDia(emp, ds)) return 0;               // fora da janela admissão/desligamento
+    if (!naLojaNoDia(emp, board, ds)) return 0;       // fora do vínculo ou em outra loja no dia
     const mkX = mkOf(ds);
     if (vacDaysMk(emp.id, board, mkX).includes(ds)) return 0;  // férias (Part%)
     const w = dayWeight(ds, board);
     const metaLoja = metaLojaOf(mkX, board);
     if (metaLoja > 0) {
       const nActive = Math.max(1, (allVendByBoard[board] || []).filter(e =>
-        !e.omniChannel && ativoNoDia(e, ds) && !vacDaysMk(e.id, board, mkX).includes(ds)
+        !e.omniChannel && naLojaNoDia(e, board, ds) && !vacDaysMk(e.id, board, mkX).includes(ds)
       ).length);
       return metaLoja * w / 100 / nActive;
     }
@@ -11797,7 +11894,8 @@ app.get('/api/folha/:year/:month/export', requireAuth, async (req, res) => {
     const savedFolhaEmpIds = new Set(
       Object.values(folha).flatMap(bd => Object.keys(bd.entries || {}).map(Number))
     );
-    const employees = (db.employees || []).filter(e => !e.inativo || savedFolhaEmpIds.has(e.id));
+    const employees = (db.employees || []).filter(e => !e.inativo || savedFolhaEmpIds.has(e.id))
+      .map(e => comLojaDoMes(e, `${year}-${String(month).padStart(2, '0')}`));
 
     const MONTHS_PT = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho',
                        'Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
@@ -11943,7 +12041,8 @@ app.get('/api/folha/:year/:month/contabilidade', requireAuth, async (req, res) =
     const savedFolhaEmpIds2 = new Set(
       Object.values(folha).flatMap(bd => Object.keys(bd.entries || {}).map(Number))
     );
-    const employees = (db.employees || []).filter(e => !e.inativo || savedFolhaEmpIds2.has(e.id));
+    const employees = (db.employees || []).filter(e => !e.inativo || savedFolhaEmpIds2.has(e.id))
+      .map(e => comLojaDoMes(e, `${year}-${String(month).padStart(2, '0')}`));
 
     const MONTHS_PT = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho',
                        'Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
@@ -14959,11 +15058,10 @@ function pautaEquipeDoMes(db, y, m, board) {
 
   return (db.employees || []).filter(e => {
     if (comLancamento.has(e.id)) return true;
-    if (e.board !== board) return false;
     // Sem data de desligamento não dá para saber a janela: fica só o lançamento
     if (e.inativo && !e.desligamento) return false;
-    return vinculoNoPeriodo(e, mesIni, mesFim);
-  });
+    return naLojaNoPeriodo(e, board, mesIni, mesFim);
+  }).map(e => e.board === board ? e : { ...e, board, boardAtual: e.board });
 }
 
 // Quando a meta da loja não está lançada na Planilha do Mês, ela é a soma das
@@ -15316,15 +15414,16 @@ function pautaRH(db, board, y, m, hoje) {
   const mk     = monthKey(y, m);
   const iniMes = `${mk}-01`;
   const fimMes = `${mk}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
-  const emps   = (db.employees || []).filter(e => e.board === board);
-  const ativos = emps.filter(e => !e.inativo);
+  // quem passou pela loja (inclusive transferido para outra depois)
+  const emps   = (db.employees || []).filter(e => passouPelaLoja(e, board));
+  const ativos = emps.filter(e => !e.inativo && e.board === board);
 
-  const admissoes = emps
-    .filter(e => (e.admissao || '').startsWith(mk))
-    .map(e => ({ nome: e.apelido || e.name, cargo: e.cargo || '', data: e.admissao }));
+  const admissoes = emps.flatMap(e => periodosDoVinculo(e)
+    .filter(p => (p.admissao || '').startsWith(mk) && lojaNoDia(e, p.admissao) === board)
+    .map(p => ({ nome: e.apelido || e.name, cargo: p.cargo || e.cargo || '', data: p.admissao })));
 
   const desligamentos = emps.flatMap(e => periodosDoVinculo(e)
-    .filter(p => (p.desligamento || '').startsWith(mk))
+    .filter(p => (p.desligamento || '').startsWith(mk) && lojaNoDia(e, p.desligamento) === board)
     .map(p => ({ nome: e.apelido || e.name, cargo: p.cargo || e.cargo || '', data: p.desligamento })));
 
   // Contrato de experiência: o que vence nos próximos 60 dias ou venceu nos últimos 30
