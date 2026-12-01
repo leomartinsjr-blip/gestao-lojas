@@ -1022,7 +1022,9 @@ function _renderContagemAviso(c) {
   const dias = S.embalagens?.diasContagem || 15;
   const st = _embalStatus(S.user.board);
   if (!st?.atrasada) return;
-  const txt = st.ultimaData
+  const txt = st.geral
+    ? `O escritório pediu uma <b>contagem geral hoje</b>: conte o estoque inteiro de cada item, não só o que chegou.`
+    : st.ultimaData
     ? `A última foi em <b>${_fmtData(st.ultimaData)}</b> — venceu há <b>${st.diasAtraso} dia${st.diasAtraso === 1 ? '' : 's'}</b>.`
     : 'Esta loja ainda não registrou nenhuma contagem.';
   const el = document.createElement('div');
@@ -12691,6 +12693,9 @@ function _embalTabDot() {
 
 function _ctStatusLine(st, dias) {
   if (!st) return '';
+  if (st.geral) {
+    return `<div class="ct-alert ct-alert-late">📣 <b>O escritório pediu uma contagem geral em ${_fmtData(st.geral.data)}.</b> Conte <b>tudo</b> o que a loja tem de cada item — o estoque inteiro, não só o que chegou — e preencha <b>todos</b> os campos (0 só se não tiver nenhuma mesmo).</div>`;
+  }
   if (st.atrasada) {
     const txt = !st.ultimaData
       ? `Nenhuma contagem registrada ainda — faça a primeira.`
@@ -12985,6 +12990,7 @@ function _estoqueGrupoHtml(g) {
 function _contagemStatusHtml(board, data) {
   const st = _embalStatus(board);
   if (!data) return '<span class="ct-cont-late">nunca contou</span>';
+  if (st?.geral) return `<span class="ct-cont-late" title="Contagem geral pedida em ${_fmtData(st.geral.data)}">${_fmtData(data)} · falta a geral</span>`;
   if (st?.atrasada) return `<span class="ct-cont-late" title="Contagem quinzenal vencida em ${_fmtData(st.proxima)}">${_fmtData(data)} · atrasada ${st.diasAtraso}d</span>`;
   return `<span title="Próxima contagem em ${_fmtData(st?.proxima)}">${_fmtData(data)}</span>`;
 }
@@ -13389,8 +13395,8 @@ function _renderContagemAdminView(body) {
     // Quatro perguntas, quatro abas: o que comprar, quanto tem, o que chegou e
     // como a conta é configurada. Antes ficava tudo empilhado numa tela só.
     const abas = [
-      ['pedido',   '🧾 O que pedir'],
       ['estoque',  '📦 Estoque e contagens'],
+      ['pedido',   '🧾 O que pedir'],
       ['entregas', '📥 Entregas'],
       ['ajustes',  '⚙️ Ajustes'],
     ];
@@ -13398,6 +13404,14 @@ function _renderContagemAdminView(body) {
     body.innerHTML = `<div class="req-admin-wrap">
       <div class="ct-abas">
         ${abas.map(([k, l]) => `<button class="ct-aba${_embAba === k ? ' active' : ''}" data-aba="${k}">${l}</button>`).join('')}
+      </div>
+
+      <div class="ct-admin-sec ct-painel" data-painel="estoque"${vis('estoque')}>
+        <div class="ct-sec-top">
+          <div class="ct-painel-desc">Quanto cada loja tem hoje: o que ela contou mais o que chegou depois. Na linha de cima, quando cada loja contou pela última vez.</div>
+          ${_contagemGeralBtnHtml()}
+        </div>
+        <div class="ct-total" id="ctEstoqueBody">Carregando…</div>
       </div>
 
       <div class="ct-admin-sec ct-painel" data-painel="pedido"${vis('pedido')}>
@@ -13410,11 +13424,6 @@ function _renderContagemAdminView(body) {
           <summary>Mudar cobertura e piso do pedido (hoje: ${S.embalagens?.horizonteMeses ?? 3} + ${S.embalagens?.pisoMeses ?? 2} meses)</summary>
           ${_paramsBarHtml()}
         </details>
-      </div>
-
-      <div class="ct-admin-sec ct-painel" data-painel="estoque"${vis('estoque')}>
-        <div class="ct-painel-desc">Quanto cada loja tem hoje: o que ela contou mais o que chegou depois. Na linha de cima, quando cada loja contou pela última vez.</div>
-        <div class="ct-total" id="ctEstoqueBody">Carregando…</div>
       </div>
 
       <div class="ct-admin-sec ct-painel" data-painel="entregas"${vis('entregas')}>
@@ -13466,6 +13475,9 @@ function _renderContagemAdminView(body) {
         </div>
       </div>
     </div>`;
+
+    body.querySelector('#ctGeralPedir')?.addEventListener('click', () => _pedirContagemGeral(false, render));
+    body.querySelector('#ctGeralCancelar')?.addEventListener('click', () => _pedirContagemGeral(true, render));
 
     body.querySelectorAll('.ct-aba').forEach(btn => btn.addEventListener('click', () => {
       _embAba = btn.dataset.aba;
@@ -13567,7 +13579,33 @@ function _renderContagemAdminView(body) {
 
 // Aba aberta da tela de embalagens do admin. Lembra entre aberturas, para quem
 // volta da loja para lançar entrega não cair de novo no pedido.
-let _embAba = 'pedido';
+let _embAba = 'estoque';
+
+// Botão da contagem geral: pede que todas as lojas contem hoje. Enquanto
+// alguma não contou, mostra quantas faltam e deixa cancelar.
+function _contagemGeralBtnHtml() {
+  const st = Object.values(S.embalagens?.status || {});
+  const pend = st.filter(s => s?.geral);
+  if (pend.length) {
+    return `<span class="ct-geral-pend">📣 Contagem geral pedida em ${_fmtData(pend[0].geral.data)} · ${pend.length === 1 ? "falta 1 loja" : `faltam ${pend.length} lojas`}
+      <button class="req-link-btn" id="ctGeralCancelar">cancelar</button></span>`;
+  }
+  return `<button class="req-action-btn" id="ctGeralPedir">📣 Pedir contagem geral hoje</button>`;
+}
+
+async function _pedirContagemGeral(cancelar, depois) {
+  const msg = cancelar
+    ? 'Cancelar o pedido de contagem geral? As lojas voltam ao ciclo normal de 15 dias.'
+    : 'Pedir que TODAS as lojas contem as embalagens hoje?\n\nCada loja vê o aviso de contagem atrasada até contar. Depois o ciclo de 15 dias recomeça a partir dessa contagem.';
+  if (!confirm(msg)) return;
+  try {
+    const r = await apiFetch('POST', '/api/embalagens/contagem-geral', cancelar ? { cancelar: true } : {});
+    S.embalagens = { ...S.embalagens, status: r.status };
+    toast(cancelar ? 'Pedido cancelado ✓' : 'Contagem geral pedida ✓');
+    _updateLojaAcaoBadge?.();
+    depois();
+  } catch (e) { toast('Erro: ' + e.message, true); }
+}
 
 function _renderReqLojaView(body) {
   const board = S.user.board;

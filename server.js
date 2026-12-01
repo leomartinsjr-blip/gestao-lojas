@@ -1106,7 +1106,13 @@ function itensAbaixoDoPiso(db, board, itens) {
 function statusContagem(db, board) {
   const ultima = ultimaContagem(db, board);
   const hoje = todayBRT();
-  const proxima = ultima ? addDias(ultima.data, EMBAL_DIAS_CONTAGEM) : hoje;
+  let proxima = ultima ? addDias(ultima.data, EMBAL_DIAS_CONTAGEM) : hoje;
+  // Contagem geral pedida pelo escritório: vence na data do pedido para toda
+  // loja que ainda não contou depois dele. Quando a loja conta, o ciclo de
+  // 15 dias volta a correr a partir dessa contagem.
+  const geral = db.embalagemContagemGeral;
+  const geralPendente = !!geral?.em && (!ultima || (ultima.createdAt || '') < geral.em);
+  if (geralPendente && geral.data < proxima) proxima = geral.data;
   const diasAtraso = Math.max(0, Math.round(
     (new Date(`${hoje}T12:00:00`) - new Date(`${proxima}T12:00:00`)) / 86400000));
   return {
@@ -1116,6 +1122,7 @@ function statusContagem(db, board) {
     proxima,
     atrasada: !ultima || hoje >= proxima,
     diasAtraso,
+    geral: geralPendente ? { data: geral.data, por: geral.por || null } : null,
   };
 }
 
@@ -4049,6 +4056,25 @@ app.post('/api/embalagens/params', requireAdmin, async (req, res) => {
       projecao[b] = projecaoAnual(db, b);
     }
     res.json({ itens, status, projecao, diasContagem: EMBAL_DIAS_CONTAGEM, horizonteMeses: embalHorizonteMeses(db), pisoMeses: embalPisoMeses(db) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── POST /api/embalagens/contagem-geral ───────────────────────────────────
+// O escritório pede que todas as lojas contem hoje (ex: contagens erradas).
+// { cancelar: true } desfaz o pedido. Devolve o status novo de cada loja.
+app.post('/api/embalagens/contagem-geral', requireAdmin, async (req, res) => {
+  try {
+    const db = await readDB();
+    if (req.body?.cancelar) delete db.embalagemContagemGeral;
+    else db.embalagemContagemGeral = {
+      data: todayBRT(),
+      em:   new Date().toISOString(),
+      por:  req.session.user.label || req.session.user.username,
+    };
+    await writeDB(db);
+    const status = {};
+    for (const b of EMBAL_STORE_BOARDS) status[b] = statusContagem(db, b);
+    res.json({ status });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
