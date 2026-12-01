@@ -78,10 +78,37 @@ async function lerPorIa(buffer) {
     mesEmissao: null, itens: (d.itens || []).map(i => ({ descricao: i.descricao, competencia: i.competencia, valor: Number(i.valor) })) };
 }
 
+// Boleto com senha (Contagem desde 11/2026): a senha é o começo do CNPJ da loja
+// pagadora — 5 dígitos (PV = 35041). Tenta as lojas conhecidas, sem pedir nada.
+const SENHAS_PDF = Object.keys(LOJA_POR_CNPJ).flatMap(c => [c.slice(0, 5), c]);
+async function textoComSenha(buffer) {
+  const PDFJS = require('pdf-parse/lib/pdf.js/v1.10.100/build/pdf.js');
+  PDFJS.disableWorker = true;
+  for (const password of SENHAS_PDF) {
+    let doc;
+    try { doc = await PDFJS.getDocument({ data: new Uint8Array(buffer), password }); }
+    catch (e) { if (/password/i.test(e.message)) continue; throw e; }
+    // Mesmo texto que o pdf-parse monta: quebra de linha quando muda a altura
+    let text = '';
+    for (let i = 1; i <= doc.numPages; i++) {
+      const { items } = await (await doc.getPage(i)).getTextContent({ normalizeWhitespace: false, disableCombineTextItems: false });
+      let lastY, t = '';
+      for (const it of items) { t += lastY == it.transform[5] || !lastY ? it.str : '\n' + it.str; lastY = it.transform[5]; }
+      text += `\n\n${t}`;
+    }
+    return text;
+  }
+  throw new Error('PDF com senha: não abriu com o começo do CNPJ de nenhuma loja');
+}
+async function textoDoPdf(buffer) {
+  try { return (await require('pdf-parse')(buffer)).text; }
+  catch (e) { if (/password/i.test(e.message)) return textoComSenha(buffer); throw e; }
+}
+
 async function lerBoleto(buffer) {
-  const { text } = await require('pdf-parse')(buffer);
+  const text = await textoDoPdf(buffer);
   const dados = text.trim().length > 40 ? dadosDoTexto(text) : await lerPorIa(buffer);
   return fecharBoleto(dados);
 }
 
-module.exports = { lerBoleto, dadosDoTexto, fecharBoleto, linhaDoItem };
+module.exports = { lerBoleto, textoDoPdf, dadosDoTexto, fecharBoleto, linhaDoItem };

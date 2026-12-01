@@ -15,7 +15,7 @@ const { montarCaixa, linhaCaixa, nomesFuncionarios, LINHAS: LINHAS_CAIXA, norm: 
 const fs = require('fs');
 const path = require('path');
 const JSZip = require('jszip');
-const { lerBoleto } = require('./dreBoletos');
+const { lerBoleto, textoDoPdf } = require('./dreBoletos');
 const { gerarExcel } = require('./dreExportar');
 const { gerarSimulacao } = require('./dreSimulacao');
 const extratoSimples = require('./dreExtrato');
@@ -543,7 +543,7 @@ function register(app, { getDb, readDB, readContasPagar, requireAuth, souDono, c
     try {
       if (!req.file) return res.status(400).json({ error: 'Envie o arquivo' });
       if (/\.pdf$/i.test(req.file.originalname)) {
-        const { text } = await require('pdf-parse')(req.file.buffer);
+        const text = await textoDoPdf(req.file.buffer);
         if (/Extrato do Simples Nacional/i.test(text)) {
           const ex = extratoSimples.lerTexto(text);
           const fechadas = await lerFechamentos(ex.mes);
