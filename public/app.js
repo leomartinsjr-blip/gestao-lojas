@@ -13169,25 +13169,25 @@ function _quandoAcabaHtml(g) {
       <table class="ct-table ct-acaba-table">
         <thead><tr>
           <th>Item</th>
-          <th class="ct-num" title="Contagem + entregas depois dela − o gasto previsto desde a contagem">Nas lojas hoje</th>
+          <th class="ct-num" title="Contagem + entregas depois dela − o gasto previsto desde a contagem">Hoje</th>
           <th class="ct-num" title="O que ainda falta o fornecedor entregar de pedido já feito">A caminho</th>
           <th class="ct-num" title="Gasto previsto hoje, somando as lojas">Gasta/dia</th>
-          <th class="ct-num">Acaba só com as lojas</th>
-          <th class="ct-num">Acaba com o que vem</th>
-          ${lojas.length > 1 ? lojas.map(b => `<th class="ct-th-loja" title="Só com o estoque desta loja"><span class="dash-store-dot" style="background:${BOARDS[b]?.color || 'var(--muted)'}"></span>${_escHtml(BOARDS[b]?.label || b)}</th>`).join('') : ''}
+          <th class="ct-num" title="Só com o que está nas lojas, juntando o estoque delas">Acaba sem a entrega</th>
+          <th class="ct-num" title="Estoque das lojas + o que está a caminho">Acaba com a entrega</th>
+          ${lojas.length > 1 ? '<th title="Só com o estoque de cada loja">Por loja</th>' : ''}
         </tr></thead>
         <tbody>
           ${itens.map(([k, a]) => `<tr>
-            <td class="ct-nome">${_escHtml(a.nome)}</td>
+            <td class="ct-nome ct-acaba-item">${_escHtml(a.nome.replace(/^Sacola de Papel /, 'Sacola '))}</td>
             <td class="ct-num">${fmtN(a.estoqueHoje)}</td>
             <td class="ct-num"><input type="number" class="ct-input ct-caminho-qtd" data-key="${k}" min="0" max="999999" value="${a.aCaminho || 0}"></td>
             <td class="ct-num">${fmtN(Math.round(a.porDia))}</td>
             <td class="ct-num">${quando(a.acaba)}</td>
             <td class="ct-num">${a.aCaminho > 0 ? quando(a.acabaComCaminho) : '<span class="ct-acaba-sem">—</span>'}</td>
-            ${lojas.length > 1 ? lojas.map(b => {
+            ${lojas.length > 1 ? `<td class="ct-acaba-lojas">${lojas.map(b => {
               const l = a.porLoja?.[b];
-              return l ? `<td class="ct-num" title="${fmtN(l.estoqueHoje)} hoje · ${fmtN(Math.round(l.porDia))}/dia">${quando(l.acaba, true)}</td>` : '<td class="ct-num ct-est-vazio">—</td>';
-            }).join('') : ''}
+              return `<span class="ct-acaba-loja" title="${l ? `${fmtN(l.estoqueHoje)} hoje · ${fmtN(Math.round(l.porDia))}/dia` : 'Sem contagem'}"><span class="dash-store-dot" style="background:${BOARDS[b]?.color || 'var(--muted)'}"></span>${_escHtml(BOARDS[b]?.label || b)} ${l ? quando(l.acaba, true) : '—'}</span>`;
+            }).join('')}</td>` : ''}
           </tr>`).join('')}
         </tbody>
       </table>
