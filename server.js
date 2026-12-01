@@ -4367,9 +4367,83 @@ function distribuirModulos(faltaPorLoja, modulo, totalModulos) {
   return Object.fromEntries(boards.map(b => [b, base[b] * modulo]));
 }
 
+// ── Quando acaba ────────────────────────────────────────────────────────────
+// Consumo de UM dia de um item numa loja: ritmo de vendas (tickets/dia sem a
+// sazonalidade) × peso do mês daquele dia × quanto do item sai por venda. É a
+// mesma conta da cobertura, só que dia a dia, para achar a data em que o
+// estoque zera. null = loja sem histórico para projetar.
+function ritmoEmbalagem(db, board, ref) {
+  const nv = nivelTickets(db, board, ref);
+  if (!nv) return null;
+  const { fator } = fatorConsumo(db, board, nv.pa);
+  const idx = indiceSazonal(board);
+  return (key, ds) => nv.nivel * idx[parseInt(ds.slice(5, 7), 10) - 1] * (fator[key] || 0);
+}
+
+const EMBAL_ACABA_MAX_DIAS = 400;
+// Primeiro dia em que `qtd` não dá mais conta, gastando `porDia(ds)` a partir
+// do dia seguinte a `desde`. Já sem estoque = `desde`. null = passa de ~1 ano.
+function diaQueAcaba(qtd, desde, porDia) {
+  if (!(qtd > 0)) return desde;
+  let resta = qtd, ds = desde;
+  for (let i = 0; i < EMBAL_ACABA_MAX_DIAS; i++) {
+    ds = addDias(ds, 1);
+    resta -= porDia(ds) || 0;
+    if (resta < 0) return ds;
+  }
+  return null;
+}
+
+// Gasto previsto entre a contagem e hoje (dias depois da contagem, até hoje).
+function gastoDesde(dataContagem, hoje, porDia) {
+  let total = 0;
+  for (let ds = addDias(dataContagem, 1); ds <= hoje; ds = addDias(ds, 1)) total += porDia(ds) || 0;
+  return total;
+}
+
+// O que ainda falta o fornecedor entregar, por grupo de compra. Sem isso a
+// sugestão compraria de novo o que já está vindo (01/12/2026: das Surfers
+// faltavam 1.000 P, 2.000 M e 1.000 G do pedido de outubro e a tela pedia 7.050).
+function aCaminhoDoGrupo(db, grupo) {
+  const r = (db.embalagemACaminho || {})[grupo] || {};
+  return { itens: r.itens || {}, em: r.em || null, por: r.por || null };
+}
+
+// Quando cada item acaba: no grupo (estoque das lojas somado, como se desse
+// para remanejar) só com o que está nas lojas e somando o que está a caminho,
+// e em cada loja só com o estoque dela. O estoque de hoje desconta o gasto
+// previsto desde a contagem.
+function quandoAcaba(db, g, linhas, ultimaPorLoja, caminho, hoje) {
+  const ritmos = Object.fromEntries(g.boards.map(b => [b, ritmoEmbalagem(db, b, hoje)]));
+  const out = {};
+  for (const l of Object.values(linhas)) {
+    const ativos = g.boards.filter(b => ritmos[b] && ultimaPorLoja[b] && l.porLoja[b]?.estoque != null);
+    const porDiaGrupo = ds => ativos.reduce((s, b) => s + ritmos[b](l.key, ds), 0);
+    if (!ativos.length || !(porDiaGrupo(hoje) > 0)) continue;   // item que não sai (ou sem histórico)
+    const porLoja = {};
+    let hojeGrupo = 0;
+    for (const b of ativos) {
+      const porDia = ds => ritmos[b](l.key, ds);
+      const est = Math.max(0, l.porLoja[b].estoque - gastoDesde(ultimaPorLoja[b].data, hoje, porDia));
+      hojeGrupo += est;
+      porLoja[b] = { estoqueHoje: Math.round(est), acaba: diaQueAcaba(est, hoje, porDia), porDia: porDia(hoje) };
+    }
+    const vem = Math.max(0, Number(caminho.itens[l.key]) || 0);
+    out[l.key] = {
+      nome: l.nome, estoqueHoje: Math.round(hojeGrupo), aCaminho: vem,
+      porDia: porDiaGrupo(hoje),
+      acaba: diaQueAcaba(hojeGrupo, hoje, porDiaGrupo),
+      acabaComCaminho: vem > 0 ? diaQueAcaba(hojeGrupo + vem, hoje, porDiaGrupo) : null,
+      porLoja,
+    };
+  }
+  return out;
+}
+
 // Monta o pedido consolidado a partir da última contagem de cada loja.
 // Usada pela tela e pelo Excel — o arquivo nunca diverge do que está em tela.
 function montarPedido(db) {
+  const hoje = todayBRT();
   const ultimaPorLoja = {};
       for (const b of EMBAL_STORE_BOARDS) {
         const c = ultimaContagem(db, b);
@@ -4395,11 +4469,18 @@ function montarPedido(db) {
         }
         // Fecha o módulo UMA vez, sobre a necessidade somada do grupo.
         // pecas = necessidade crua · pedido = o que efetivamente será comprado.
-        const todos = Object.values(linhas).map(l => {
+        const caminho = aCaminhoDoGrupo(db, g.key);
+        const acaba   = quandoAcaba(db, g, linhas, ultimaPorLoja, caminho, hoje);
+        const todos = Object.values(linhas).map(l0 => {
+          // O que está a caminho do fornecedor sai da necessidade do grupo
+          // (o rateio entre lojas acompanha, proporcional à falta de cada uma)
+          const aCaminho = Math.max(0, Number(caminho.itens[l0.key]) || 0);
+          const l = { ...l0, pecasBruta: l0.pecas, aCaminho, pecas: Math.max(0, l0.pecas - aCaminho) };
           const modulos = l.modulo > 1 ? Math.ceil(l.pecas / l.modulo) : l.pecas;
           const pedido  = l.modulo > 1 ? modulos * l.modulo : l.pecas;
           const mod     = l.modulo > 1 ? l.modulo : 1;
-          const falta   = Object.fromEntries(g.boards.map(b => [b, l.porLoja[b]?.falta || 0]));
+          const escala  = l.pecasBruta > 0 ? l.pecas / l.pecasBruta : 0;
+          const falta   = Object.fromEntries(g.boards.map(b => [b, (l.porLoja[b]?.falta || 0) * escala]));
           return { ...l, modulos, pedido, sobra: pedido - l.pecas,
                    entrega: distribuirModulos(falta, mod, pedido / mod) };
         });
@@ -4458,6 +4539,9 @@ function montarPedido(db) {
           // formulário de entrega, que pode trazer item sem falta nenhuma.
           todos,
           entregas,
+          aCaminho: caminho,
+          acaba,
+          hoje,
           // O "mínimo do centro" é só a soma do que as lojas precisam ter.
           centro: Object.fromEntries(Object.values(linhas).map(l => [l.key, {
             nome: l.nome,
@@ -4507,6 +4591,8 @@ app.post('/api/embalagens/entrega', requireAdmin, async (req, res) => {
         createdAt: new Date().toISOString(),
         createdBy: req.session.user.label || req.session.user.username,
       };
+      const baixou = baixarACaminho(db, board, limpo);
+      if (baixou) item.baixouCaminho = baixou;
       db.entregasEmbalagem.push(item);
       criados.push(item);
     }
@@ -4528,6 +4614,54 @@ app.post('/api/embalagens/entrega', requireAdmin, async (req, res) => {
     if (tarde.length) avisos.push(`Estas lojas já contaram nessa data ou depois: ${tarde.join(', ')}. O consumo daquele ciclo foi medido sem esta entrega e não será refeito — lance a entrega antes da contagem.`);
     if (dupl.length) avisos.push(`Estas lojas já lançaram uma entrega própria perto dessa data: ${dupl.join(', ')}. Confira em "Entregas lançadas" se não é a mesma chegada — se for, desfaça uma das duas.`);
     res.json({ lote, criados, grupos: montarPedido(db), aviso: avisos.join('\n\n') || null });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// Entrega lançada baixa o que estava a caminho no grupo da loja. Guarda no
+// registro quanto baixou, para o desfazer devolver exatamente isso.
+function baixarACaminho(db, board, itens) {
+  const g = EMBAL_GRUPOS.find(x => x.boards.includes(board));
+  const reg = g && db.embalagemACaminho?.[g.key];
+  if (!reg || !reg.itens) return null;
+  const baixou = {};
+  for (const [k, n] of Object.entries(itens || {})) {
+    const tem = Math.max(0, Number(reg.itens[k]) || 0);
+    const b = Math.min(tem, n);
+    if (b > 0) { reg.itens[k] = tem - b; baixou[k] = b; }
+  }
+  return Object.keys(baixou).length ? baixou : null;
+}
+function devolverACaminho(db, entrega) {
+  if (!entrega.baixouCaminho) return;
+  const g = EMBAL_GRUPOS.find(x => x.boards.includes(entrega.board));
+  if (!g) return;
+  if (!db.embalagemACaminho) db.embalagemACaminho = {};
+  const reg = db.embalagemACaminho[g.key] || (db.embalagemACaminho[g.key] = { itens: {} });
+  if (!reg.itens) reg.itens = {};
+  for (const [k, n] of Object.entries(entrega.baixouCaminho)) reg.itens[k] = (Number(reg.itens[k]) || 0) + n;
+}
+
+// ── PUT /api/embalagens/a-caminho ─────────────────────────────────────────
+// O que ainda falta o fornecedor entregar de um pedido já feito, por grupo.
+// Desconta da sugestão de compra e entra na data de "quando acaba".
+app.put('/api/embalagens/a-caminho', requireAdmin, async (req, res) => {
+  try {
+    const grupo = String(req.body.grupo || '');
+    const g = EMBAL_GRUPOS.find(x => x.key === grupo);
+    if (!g) return res.status(400).json({ error: 'Grupo inválido' });
+    const db = await readDB();
+    const validas = new Set(g.boards.flatMap(b => embalagensDaLoja(db, b).map(i => i.key)));
+    const itens = {};
+    for (const [k, v] of Object.entries(req.body.itens || {})) {
+      if (!validas.has(k)) continue;
+      const n = Math.round(Number(v) || 0);
+      if (n < 0 || n > 1e6) return res.status(400).json({ error: 'Quantidade inválida' });
+      if (n > 0) itens[k] = n;
+    }
+    if (!db.embalagemACaminho) db.embalagemACaminho = {};
+    db.embalagemACaminho[grupo] = { itens, em: new Date().toISOString(), por: req.session.user.label || req.session.user.username };
+    await writeDB(db);
+    res.json({ ok: true, grupos: montarPedido(db) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -4566,6 +4700,8 @@ app.post('/api/embalagens/entrega/loja', requireAuth, async (req, res) => {
       createdAt: new Date().toISOString(),
       createdBy: req.session.user.label || req.session.user.username,
     };
+    const baixou = baixarACaminho(db, board, itens);
+    if (baixou) item.baixouCaminho = baixou;
     db.entregasEmbalagem.push(item);
     await writeDB(db);
     res.json({ entrega: item });
@@ -4580,6 +4716,7 @@ app.delete('/api/embalagens/entrega/:lote', requireAdmin, async (req, res) => {
     const lote = String(req.params.lote);
     const db = await readDB();
     const antes = (db.entregasEmbalagem || []).length;
+    for (const e of (db.entregasEmbalagem || [])) if ((e.lote || `av-${e.id}`) === lote) devolverACaminho(db, e);
     db.entregasEmbalagem = (db.entregasEmbalagem || []).filter(e => (e.lote || `av-${e.id}`) !== lote);
     if (db.entregasEmbalagem.length === antes) return res.status(404).json({ error: 'Entrega não encontrada' });
     await writeDB(db);

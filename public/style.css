@@ -3965,6 +3965,18 @@ body.indeva-standalone { display:flex; flex-direction:column; height:100dvh; ove
 .ct-ped-hdr { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; font-size: .82rem; font-weight: 700; color: var(--text); margin-bottom: .4rem; }
 .ct-ped-warn { font-size: .72rem; font-weight: 600; color: var(--warn); }
 .ct-ped-vazio { font-size: .78rem; color: var(--muted); padding: .3rem 0 .6rem; }
+/* Quando acaba: vermelho = acabou ou acaba em até 15 dias, âmbar = até 45 dias */
+.ct-acaba-box { background: var(--surface2); border: 1px solid var(--border); border-radius: var(--r-sm, 6px); padding: .5rem .7rem .6rem; margin-bottom: .7rem; }
+.ct-acaba-hdr { font-size: .78rem; font-weight: 700; color: var(--text); cursor: pointer; margin-bottom: .35rem; }
+.ct-acaba-table .ct-caminho-qtd { width: 5.5rem; text-align: right; }
+.ct-acaba { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-weight: 600; white-space: nowrap; }
+.ct-acaba.zero { color: var(--down); }
+.ct-acaba.perto { color: var(--warn); }
+.ct-acaba.ok { color: var(--text); }
+.ct-acaba-dias { display: block; font-size: .66rem; font-weight: 400; color: var(--muted); }
+.ct-acaba-sem { color: var(--muted); }
+.ct-caminho-acoes { display: flex; align-items: flex-start; gap: .7rem; flex-wrap: wrap; margin-top: .5rem; }
+.ct-acaba-nota { flex: 1 1 18rem; font-size: .7rem; color: var(--muted); line-height: 1.4; }
 .ct-alvo-col { color: var(--accent); font-weight: 600; }
 .ct-row-piso { background: rgba(var(--down-rgb),.07) !important; }
 .ct-row-piso .ct-nome { color: var(--down); }

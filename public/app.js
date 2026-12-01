@@ -13142,6 +13142,63 @@ function _entregaListaHtml(g) {
   </details>`;
 }
 
+// Quando cada item acaba: o estoque de hoje das lojas (contagem menos o gasto
+// previsto desde ela), gastando no ritmo previsto de cada dia (dezembro pesa
+// ~3× janeiro). Com o que está a caminho do fornecedor e sem ele, e loja a
+// loja só com o estoque dela. O "a caminho" é digitado aqui e baixa sozinho
+// quando a entrega é lançada.
+function _quandoAcabaHtml(g) {
+  const itens = Object.entries(g.acaba || {});
+  if (!itens.length) return '';
+  const hoje = g.hoje || _hojeBRT();
+  const dias = ds => Math.round((new Date(`${ds}T12:00:00`) - new Date(`${hoje}T12:00:00`)) / 86400000);
+  const fmtN = n => Number(n || 0).toLocaleString('pt-BR');
+  const quando = (ds, curto) => {
+    if (ds === undefined) return '—';
+    if (ds === null) return `<span class="ct-acaba ok">mais de 1 ano</span>`;
+    const d = dias(ds);
+    if (d <= 0) return `<span class="ct-acaba zero">${curto ? 'acabou' : 'já acabou'}</span>`;
+    const cls = d <= 15 ? 'zero' : d <= 45 ? 'perto' : 'ok';
+    return `<span class="ct-acaba ${cls}">${_fmtData(ds).slice(0, 5)}${curto ? '' : `<span class="ct-acaba-dias">${d} dias</span>`}</span>`;
+  };
+  const cam = g.aCaminho || {};
+  const lojas = g.boards;
+  return `<details class="ct-acaba-box" open>
+    <summary class="ct-acaba-hdr">⏳ Quando acaba</summary>
+    <div class="ct-table-wrap">
+      <table class="ct-table ct-acaba-table">
+        <thead><tr>
+          <th>Item</th>
+          <th class="ct-num" title="Contagem + entregas depois dela − o gasto previsto desde a contagem">Nas lojas hoje</th>
+          <th class="ct-num" title="O que ainda falta o fornecedor entregar de pedido já feito">A caminho</th>
+          <th class="ct-num" title="Gasto previsto hoje, somando as lojas">Gasta/dia</th>
+          <th class="ct-num">Acaba só com as lojas</th>
+          <th class="ct-num">Acaba com o que vem</th>
+          ${lojas.length > 1 ? lojas.map(b => `<th class="ct-th-loja" title="Só com o estoque desta loja"><span class="dash-store-dot" style="background:${BOARDS[b]?.color || 'var(--muted)'}"></span>${_escHtml(BOARDS[b]?.label || b)}</th>`).join('') : ''}
+        </tr></thead>
+        <tbody>
+          ${itens.map(([k, a]) => `<tr>
+            <td class="ct-nome">${_escHtml(a.nome)}</td>
+            <td class="ct-num">${fmtN(a.estoqueHoje)}</td>
+            <td class="ct-num"><input type="number" class="ct-input ct-caminho-qtd" data-key="${k}" min="0" max="999999" value="${a.aCaminho || 0}"></td>
+            <td class="ct-num">${fmtN(Math.round(a.porDia))}</td>
+            <td class="ct-num">${quando(a.acaba)}</td>
+            <td class="ct-num">${a.aCaminho > 0 ? quando(a.acabaComCaminho) : '<span class="ct-acaba-sem">—</span>'}</td>
+            ${lojas.length > 1 ? lojas.map(b => {
+              const l = a.porLoja?.[b];
+              return l ? `<td class="ct-num" title="${fmtN(l.estoqueHoje)} hoje · ${fmtN(Math.round(l.porDia))}/dia">${quando(l.acaba, true)}</td>` : '<td class="ct-num ct-est-vazio">—</td>';
+            }).join('') : ''}
+          </tr>`).join('')}
+        </tbody>
+      </table>
+    </div>
+    <div class="ct-caminho-acoes">
+      <button class="req-action-btn ct-caminho-salvar" data-grupo="${g.key}">Salvar a caminho</button>
+      <span class="ct-acaba-nota">${cam.em ? `A caminho atualizado em ${_fmtData(String(cam.em).slice(0, 10))}${cam.por ? ` por ${_escHtml(cam.por)}` : ''}. ` : ''}O que está a caminho sai do pedido sugerido e baixa sozinho quando a entrega é lançada. A data junta o estoque das lojas, como se desse para remanejar; a coluna de cada loja usa só o estoque dela. Previsão pelo ritmo dos últimos 120 dias com o peso de cada mês.</span>
+    </div>
+  </details>`;
+}
+
 // Estado da tela do pedido. O cache existe só para abrir e fechar o
 // formulário de entrega sem refazer a chamada; quem entra na tela recarrega.
 let _pedidoData    = null;
@@ -13167,11 +13224,12 @@ async function _renderPedidoConsolidado(el, usarCache) {
   const html = (data.grupos || []).map(g => {
     const aviso = g.semContagem.length
       ? `<span class="ct-ped-warn">⚠ sem contagem: ${g.semContagem.map(b => _escHtml(BOARDS[b]?.label || b)).join(', ')} — o pedido fica incompleto</span>` : '';
-    const cabeca = `<div class="ct-ped-hdr">${_escHtml(g.label)} ${aviso}</div>`;
+    const cabeca = `<div class="ct-ped-hdr">${_escHtml(g.label)} ${aviso}</div>${_quandoAcabaHtml(g)}`;
     const aPedir = (g.itens || []).filter(i => i.pecas > 0);
     if (!aPedir.length) {
+      const coberto = (g.todos || []).some(i => i.aCaminho > 0 && i.pecasBruta > 0);
       return `<div class="ct-ped-grupo">${cabeca}
-        <div class="ct-ped-vazio">✓ Nada a pedir agora${g.semContagem.length ? '' : ' — todas as lojas estão acima do alvo'}.</div></div>`;
+        <div class="ct-ped-vazio">✓ Nada a pedir agora${coberto ? ' — o que está a caminho cobre o alvo' : g.semContagem.length ? '' : ' — todas as lojas estão acima do alvo'}.</div></div>`;
     }
     const lojas = g.boards;
     const temCod = aPedir.some(i => i.cod);
@@ -13194,7 +13252,7 @@ async function _renderPedidoConsolidado(el, usarCache) {
               ${temCod ? `<td class="ct-num ct-cod-cell">${it.cod ? _escHtml(it.cod) : '—'}</td>` : ''}
               <td class="ct-num ct-pedir-cel">${it.modulo > 1
                 ? `<b>${fmtN(it.modulos)} módulos</b><span class="ct-pedir-det">${fmtN(it.pedido)} peças</span>`
-                : `<b>${fmtN(it.pecas)} peças</b>`}</td>
+                : `<b>${fmtN(it.pecas)} peças</b>`}${it.aCaminho > 0 ? `<span class="ct-pedir-det">já descontou ${fmtN(Math.min(it.aCaminho, it.pecasBruta))} a caminho</span>` : ''}</td>
               ${lojas.map(b => {
                 const l = it.porLoja[b];
                 if (!l || l.estoque == null) return '<td class="ct-num ct-est-vazio" title="Sem contagem">—</td>';
@@ -13222,6 +13280,17 @@ async function _renderPedidoConsolidado(el, usarCache) {
   el.innerHTML = html || '<div class="ct-ped-vazio">Nenhuma contagem registrada ainda.</div>';
   if (html) el.insertAdjacentHTML('beforeend', `<div class="ct-est-legenda ct-ped-legenda">
     O pedido já fecha em módulos inteiros (arredondado para cima no total do grupo, não loja a loja). Passe o mouse num número para ver quanto a loja tem e o alvo dela.</div>`);
+
+  el.querySelectorAll('.ct-caminho-salvar').forEach(btn => btn.addEventListener('click', async () => {
+    const box = btn.closest('.ct-acaba-box');
+    const itens = {};
+    box.querySelectorAll('.ct-caminho-qtd').forEach(i => { itens[i.dataset.key] = parseInt(i.value) || 0; });
+    btn.disabled = true;
+    try {
+      _pedidoData = { ...(_pedidoData || {}), ...(await apiFetch('PUT', '/api/embalagens/a-caminho', { grupo: btn.dataset.grupo, itens })) };
+      recarregar();
+    } catch (e) { alert('Não salvou: ' + e.message); btn.disabled = false; }
+  }));
 
   // Aba Entregas: o botão e o histórico por grupo. A entrega não depende de
   // haver pedido em aberto — o pedido é anual e chega parcelado meses depois.
