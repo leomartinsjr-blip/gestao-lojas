@@ -34,11 +34,11 @@ function causa(it) {
   return 'A RECONTAR';
 }
 // Foto obrigatória (balanço com exigeFoto): recontagem da loja sem foto não vale
-// Contou 0: não há peça para fotografar — vai sem foto, mas o escritório confere
+// Contou 0: não há peça para fotografar — vai sem foto e vale direto (o escritório só confere foto)
 const contouZero = it => !vazio(it.rc) && Number(it.rc) === 0;
 const semFoto = it => !!S.bal?.exigeFoto && !it.st && !it.re && !(it.fotos || []).length && !vazio(it.rc) && !contouZero(it);
 // Quantidade + foto da loja só vale depois de o escritório conferir
-const aConferir = it => !!S.bal?.exigeFoto && !it.st && !it.re && !vazio(it.rc) && ((it.fotos || []).length > 0 || contouZero(it)) && !it.cf;
+const aConferir = it => !!S.bal?.exigeFoto && !it.st && !it.re && !vazio(it.rc) && (it.fotos || []).length > 0 && !it.cf;
 const recusadoIt = it => !!S.bal?.exigeFoto && !it.st && !it.re && !!it.cf && it.cf.ok === false;
 function statusAuto(it) {
   if (vazio(it.rc)) return causa(it);
