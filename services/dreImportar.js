@@ -75,11 +75,13 @@ function dataIso(n) {
   return d ? `${d.y}-${String(d.m).padStart(2, '0')}-${String(d.d).padStart(2, '0')}` : '';
 }
 
-// Vale a data de competência; pago ou em aberto, como nas outras lojas.
+// Vale a data de VENCIMENTO, pago ou em aberto. No sistema da Lez a "competência"
+// é a emissão do documento: parcela 9/48 do Pronampe tem competência de março e
+// conta emitida em outubro vence em novembro. Pela competência essas linhas não
+// entravam em mês nenhum (o relatório é tirado pelo vencimento do mês).
 function lerFaturas(rows) {
   const cab = rows[1];
   const iForn = coluna(cab, 'Nome Fornecedor'), iValor = coluna(cab, 'Valor Líquido');
-  const iComp = coluna(cab, 'Data de Competencia');
   const iBaixado = coluna(cab, 'Valor Baixado'), iAberto = coluna(cab, 'Valor Em Aberto');
   const mes = mesDoFiltro(rows[0][1]);
   const totais = {}, aClassificar = {}, fornecedores = {}, aVencer = [];
@@ -88,7 +90,7 @@ function lerFaturas(rows) {
   for (const r of rows.slice(2)) {
     const fornecedor = rotulo(r[iForn]);
     if (!fornecedor) continue;
-    if (dataSerial(r[iComp]) !== mes) { foraDoMes++; continue; }
+    if (dataSerial(r[iVenc]) !== mes) { foraDoMes++; continue; }
     documentos++;
     const valor = Number(r[iValor]) || 0;
     const nome = norm(fornecedor);
