@@ -9900,7 +9900,7 @@ function renderCampaignForm(campaign) {
   const curScope  = campaign?.scope || 'loja';
   const ALL_STORE_KEYS = Object.keys(BOARDS).filter(k => k !== 'admin');
   // Prêmios (só em % sobre a meta). Padrão = regras de dezembro
-  const pr = { ativo: false, limiar: 100, gerente: 2000, caixa: 300, primeiro: 1000, acima: 500, acumula: false, confraternizacao: 1000, ...(campaign?.premios || {}) };
+  const pr = { ativo: false, limiar: 100, gerente: 2000, caixa: 300, primeiro: 1000, acima: 500, acumula: false, confraternizacao: 0, ...(campaign?.premios || {}) };
 
   const storeOpts = ALL_STORE_KEYS.map(k => {
     const v       = BOARDS[k];

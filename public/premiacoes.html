@@ -135,7 +135,7 @@ function render() {
     ? `Regras de <b>${esc(D.campanha.nome)}</b> (${dataBR(D.campanha.inicio)} a ${dataBR(D.campanha.fim)}). Para mudar os valores, crie a campanha em <b>Campanhas</b> (% sobre Meta, com prêmios): ela passa a valer aqui.`
     : `Regras da campanha <b>${esc(D.campanha.nome)}</b> (${dataBR(D.campanha.inicio)} a ${dataBR(D.campanha.fim)}), editáveis em <b>Campanhas</b>.`;
   const aviso = regra + ' ' + (f
-    ? '<b>Mês fechado:</b> lance os prêmios da lista "Para lançar na folha" na folha do mês. Nada entra sozinho. A confraternização não vai para a folha.'
+    ? '<b>Mês fechado:</b> lance os prêmios da lista "Para lançar na folha" na folha do mês. Nada entra sozinho.'
     : `<b>Mês em andamento:</b> a ordem usa o ${refTxt}. Quem aparece com prêmio está no ritmo; vira ganho só com o mês fechado. Depois, lance à mão na folha do mês: nada entra sozinho.`);
   const porTipo = t => D.premios.filter(p => p.tipo === t);
   const soma = arr => arr.reduce((s, p) => s + p.valor, 0);
@@ -183,11 +183,11 @@ function render() {
   document.getElementById('pmBody').innerHTML = `
   <div class="pm-aviso">${aviso}</div>
   <section class="pm-card"><div class="pm-card-body pm-kpis">
-    <div class="pm-kpi"><div class="lbl">Total ${ganho ? 'a pagar' : 'se fechar assim'}</div><div class="pm-big">${brl0(D.total)}</div><div class="det">${D.premios.length} prêmio(s) · fora a confraternização</div></div>
+    <div class="pm-kpi"><div class="lbl">Total ${ganho ? 'a pagar' : 'se fechar assim'}</div><div class="pm-big">${brl0(D.total)}</div><div class="det">${D.premios.length} prêmio(s)${c.confraternizacao > 0 ? ' · fora a confraternização' : ''}</div></div>
     <div class="pm-kpi"><div class="lbl">1º lugar · maior venda</div><div class="pm-big">${prim.length ? esc(prim.map(p => p.nome).join(' / ')) : '—'}</div><div class="det">${kpiPrim}</div></div>
     <div class="pm-kpi"><div class="lbl">Vendedores ≥ ${pct(c.limiar)}</div><div class="pm-big">${D.vendedores.filter(v => v.elegivel && v.bateu).length}</div><div class="det">${brl0(soma(porTipo('acima')))} em prêmios de ${brl0(c.acima)}</div></div>
     <div class="pm-kpi"><div class="lbl">Lojas ≥ ${pct(c.limiar)}</div><div class="pm-big">${D.lojas.filter(l => l.bateu).length} de ${D.lojas.length}</div><div class="det">${brl0(soma(porTipo('gerente')) + soma(porTipo('caixa')))} para gerentes e caixas</div></div>
-    <div class="pm-kpi"><div class="lbl">Confraternização</div><div class="pm-big">${camp ? esc(D.campeas.map(x => x.label).join(' / ')) : '—'}</div><div class="det">${kpiConfra}</div></div>
+    ${c.confraternizacao > 0 ? '' : '<!--'}<div class="pm-kpi"><div class="lbl">Confraternização</div><div class="pm-big">${camp ? esc(D.campeas.map(x => x.label).join(' / ')) : '—'}</div><div class="det">${kpiConfra}</div></div>${c.confraternizacao > 0 ? '' : '-->'}
   </div></section>
   <section class="pm-card">
     <div class="pm-card-hdr"><h2>Para lançar na folha</h2><span class="sub">${f ? 'mês fechado: lance cada linha como extra na folha da loja' : 'previsão: confira de novo com o mês fechado'}</span></div>
@@ -223,7 +223,7 @@ function render() {
       <b>Loja acima de ${pct(c.limiar)} da meta:</b> gerente ${brl0(c.gerente)} · caixa ${brl0(c.caixa)}<br>
       <b>1º lugar em vendas</b> (maior valor vendido, com meta individual acima de ${pct(c.limiar)}): ${brl0(c.primeiro)}${c.acumula ? ' + o prêmio de meta individual' : ' (leva só esse)'}<br>
       <b>Vendedor acima de ${pct(c.limiar)} da meta individual:</b> ${brl0(c.acima)}<br>
-      <b>Loja com maior % sobre a meta:</b> confraternização até ${brl0(c.confraternizacao)} (fora da folha)<br>
+      ${c.confraternizacao > 0 ? `<b>Loja com maior % sobre a meta:</b> confraternização até ${brl0(c.confraternizacao)} (fora da folha)<br>` : ''}
       <span class="pm-dim">As premiações habituais e mensais continuam.</span>
     </div>
   </section>`;

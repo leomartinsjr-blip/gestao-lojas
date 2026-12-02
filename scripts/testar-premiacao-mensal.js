@@ -39,7 +39,9 @@ t('mês fechado: prêmios pelas regras de dezembro', () => {
   assert.strictEqual(valorDe(r, 8), 0);
   assert.strictEqual(valorDe(r, 9), 0, 'desligado antes do fim do mês');
   assert.strictEqual(valorDe(r, 10), 0, 'supervisor fica de fora');
-  assert.deepStrictEqual(r.campeas.map(c => c.board), ['minas']);
+  assert.deepStrictEqual(r.campeas, [], 'confraternização cancelada: padrão R$ 0');
+  const rc = P.calcular({ lojas, pessoas, fechado: true, config: { confraternizacao: 1000 } });
+  assert.deepStrictEqual(rc.campeas.map(c => c.board), ['minas'], 'com valor, a loja de maior % leva');
   assert.strictEqual(r.total, 1000 + 500 + 500 + 2000 + 2000 + 300);
   assert.ok(r.premios.every(p => p.status === 'ganho'));
 });

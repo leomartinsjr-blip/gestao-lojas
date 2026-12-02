@@ -8,7 +8,8 @@
 //                          da meta individual R$ 1.000
 //                          todo vendedor ≥ 100% da meta individual R$ 500
 //                          (o 1º lugar leva só o dele, salvo com "acumula")
-//   loja com maior %     → confraternização até R$ 1.000 (fica fora da folha)
+//   loja com maior %     → confraternização: CANCELADA em 01/12/2026 (padrão R$ 0;
+//                          só aparece se a campanha puser um valor)
 // Vale de 01/12 a 31/12. Bater a meta é sempre % sobre a meta; só o 1º lugar
 // olha o valor vendido (Leonardo, 01/12/2026). Valores e limiar ficam na
 // campanha (campaign.premios) e são editáveis no formulário da campanha.
@@ -24,7 +25,7 @@
 
 const PADRAO = Object.freeze({
   limiar: 100, gerente: 2000, caixa: 300, primeiro: 1000, acima: 500,
-  acumula: false, confraternizacao: 1000,
+  acumula: false, confraternizacao: 0,
 });
 
 const num = (v, padrao) => {
@@ -73,7 +74,7 @@ function calcular({ lojas = [], pessoas = [], fechado = false, config }) {
     .sort((a, b) => (b.ref ?? -1) - (a.ref ?? -1));
   const bateuLoja = new Map(lojasOut.map(l => [l.board, l.bateu]));
   const topLoja = lojasOut.find(l => l.bateu);
-  const campeas = topLoja ? lojasOut.filter(l => l.bateu && r1(l.ref) === r1(topLoja.ref)) : [];
+  const campeas = topLoja && cfg.confraternizacao > 0 ? lojasOut.filter(l => l.bateu && r1(l.ref) === r1(topLoja.ref)) : [];
   for (const l of lojasOut) l.campea = campeas.includes(l);
 
   const premios = [];
