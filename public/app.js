@@ -9704,9 +9704,11 @@ function renderCampanhasPanel() {
   const today = new Date().toISOString().slice(0, 10);
   const fmt = d => d.split('-').reverse().join('/');
 
-  const visible = isAdmin
+  // Mais novas em cima: pela data de criação (o id é sequencial)
+  const visible = (isAdmin
     ? (S.campaigns || [])
-    : (S.campaigns || []).filter(c => c.scope === 'rede' || c.stores.includes(S.user.board));
+    : (S.campaigns || []).filter(c => c.scope === 'rede' || c.stores.includes(S.user.board)))
+    .slice().sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '') || (b.id || 0) - (a.id || 0));
 
   const listHtml = visible.map(c => {
     const isActive = c.startDate <= today && c.endDate >= today;
