@@ -2364,7 +2364,7 @@ function renderDashboard() {
         if (!d || d.erro || d.semPremios) return;
         const lista = d.premios || [];
         const tipo = { primeiro: '1º lugar', acima: 'meta', gerente: 'gerente', caixa: 'caixa' };
-        prem.innerHTML = `<div class="camp-dash-prem-tit">${d.fechado ? 'Ganharam' : 'No ritmo para ganhar'} · ${fmtBRL(d.total || 0)}</div>
+        prem.innerHTML = `${linhaLojaPremio(d)}<div class="camp-dash-prem-tit">${d.fechado ? 'Ganharam' : 'No ritmo para ganhar'} · ${fmtBRL(d.total || 0)}</div>
           <div class="camp-dash-prem-lst">${lista.length
             ? lista.map(p => `${p.nome} <span style="color:var(--muted)">(${tipo[p.tipo] || p.tipo})</span>`).join(' · ')
             : `<span style="color:var(--muted)">Ninguém ${d.fechado ? 'atingiu' : 'no ritmo de atingir'} ${d.config?.limiar || 100}% da meta ainda</span>`}</div>`;
@@ -9876,6 +9876,24 @@ async function renderCampaignRanking(campaign) {
     rowsHtml || '<div class="camp-empty">Sem dados no período.</div>';
 }
 
+// Situação da loja para o prêmio de gerente e caixa: % projetado (ou realizado,
+// com o mês fechado) contra o limiar, com os nomes de quem leva se a loja bater.
+function linhaLojaPremio(d) {
+  const c = d.config || {};
+  const fmtP = v => v == null ? '—' : v.toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + '%';
+  return (d.lojas || []).map(l => {
+    const equipe = (d.equipeLoja || []).filter(p => p.board === l.board && p.elegivel);
+    const quem = equipe.map(p => `${p.nome} (${p.tipo === 'gerente' ? 'gerente ' + fmtBRL(c.gerente) : 'caixa ' + fmtBRL(c.caixa)})`).join(' · ')
+      || `gerente ${fmtBRL(c.gerente)} · caixa ${fmtBRL(c.caixa)}`;
+    const ref = d.fechado ? `${fmtP(l.pct)} da meta` : `${fmtP(l.pctProj)} projetado (hoje ${fmtP(l.pct)})`;
+    const situ = l.ref == null ? 'sem venda ainda'
+      : l.bateu ? (d.fechado ? '✓ bateu a meta' : '✓ no ritmo') : `precisa passar de ${fmtP(c.limiar)}`;
+    return `<div class="camp-dash-prem" style="margin:0 0 .5rem">
+      <div class="camp-dash-prem-tit">Loja ${BOARDS[l.board]?.label || l.label}: ${ref} · ${situ}</div>
+      <div>${quem}</div></div>`;
+  }).join('');
+}
+
 // Prêmios da campanha (% sobre a meta): quem está no ritmo (mês em curso) ou
 // quem ganhou (mês fechado). Só informa — nada vai para a folha.
 async function renderCampaignPremios(campaign, el) {
@@ -9901,6 +9919,7 @@ async function renderCampaignPremios(campaign, el) {
   const rows = lista.map(p => linha(p.nome, p.board, p.tipo, p.detalhe, p.valor)).join('')
     + (d.campeas || []).map(l => linha(l.label, l.board, 'confra', `${String(Math.round(l.ref * 10) / 10).replace('.', ',')}% da meta, maior da rede`, l.valor)).join('');
   el.innerHTML = `
+    ${linhaLojaPremio(d)}
     <div class="camp-premios-hdr"><strong>Prêmios</strong> · ${situ}${lista.length ? ` · ${fmtBRL(d.total)} em prêmios${d.campeas?.length ? ' + confraternização' : ''}` : ''}</div>
     <div class="camp-rank-list">${rows || `<div class="camp-empty">${d.fechado ? 'Ninguém atingiu' : 'Ninguém está no ritmo de atingir'} ${d.config?.limiar || 100}% da meta.</div>`}</div>
     <div style="font-size:.72rem;color:var(--muted);margin-top:6px">Só informa os ganhadores: nada é lançado na folha.</div>`;
