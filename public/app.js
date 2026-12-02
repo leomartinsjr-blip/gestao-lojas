@@ -2704,7 +2704,6 @@ function renderPagamentosDiaCard(col) {
 }
 
 function renderCrmCard(col) {
-  const MESES = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
   const card = document.createElement('div');
   card.className = 'main-card';
   card.dataset.cardId = 'card-crm';
@@ -2716,17 +2715,17 @@ function renderCrmCard(col) {
         </svg>
         CRM
       </span>
-      <span class="main-card-sub">${MESES[S.month - 1]} ${S.year} · meta de cadastro 90%</span>
+      <span class="main-card-sub">Últimos 30 dias · meta de cadastro 90%</span>
     </div>
     <div class="main-card-body" id="crmCardBody"></div>`;
   col.appendChild(card);
   const body = card.querySelector('#crmCardBody');
 
   const pad = n => String(n).padStart(2, '0');
-  const de = `${S.year}-${pad(S.month)}-01`;
-  const fimMes = `${S.year}-${pad(S.month)}-${pad(new Date(S.year, S.month, 0).getDate())}`;
-  const hoje = new Date(), hojeIso = `${hoje.getFullYear()}-${pad(hoje.getMonth() + 1)}-${pad(hoje.getDate())}`;
-  const ate = fimMes < hojeIso ? fimMes : hojeIso;
+  // Sempre os últimos 30 dias (hoje e os 29 anteriores), independente do mês escolhido no painel
+  const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const hoje = new Date(), ate = iso(hoje);
+  const de = iso(new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate() - 29));
   // Inclui quem está logado: o logout não recarrega a página e o próximo login não pode ver o cache do anterior
   const chave = `${S.user?.username || ''}|${S.user?.board || ''}|${de}|${ate}`;
 
