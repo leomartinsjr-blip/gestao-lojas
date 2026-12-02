@@ -3362,6 +3362,13 @@ app.put('/api/weekly-metas/:year/:month/:weekStart/:empId', requireAuth, async (
 });
 
 // ── GET /api/campaigns ────────────────────────────────────────────────────
+// Prêmios só valem em campanha de % sobre a meta; sem "ativo" a campanha fica sem prêmios
+function premiosDoBody(kpi, p) {
+  if (kpi !== 'pct_meta' || !p || !p.ativo) return null;
+  const { ativa, nome, ...cfg } = premiacaoMensal.normalizarConfig(p);
+  return { ativo: true, ...cfg };
+}
+
 app.get('/api/campaigns', requireAuth, async (req, res) => {
   try {
     const db  = await readDB();
@@ -3379,11 +3386,13 @@ app.post('/api/campaigns', requireAuth, async (req, res) => {
     const { name, kpi, startDate, endDate, stores, scope } = req.body;
     if (!name?.trim() || !kpi || !startDate || !endDate || !Array.isArray(stores) || !stores.length)
       return res.status(400).json({ error: 'Campos obrigatórios: name, kpi, startDate, endDate, stores' });
+    const premios = premiosDoBody(kpi, req.body.premios);
     const db = await readDB();
     if (!db.campaigns) db.campaigns = [];
     const campaign = {
       id: nextId(db), name: name.trim(), kpi, startDate, endDate, stores,
       scope: scope === 'rede' ? 'rede' : 'loja',
+      ...(premios ? { premios } : {}),
       createdAt: new Date().toISOString(),
     };
     db.campaigns.push(campaign);
@@ -3404,9 +3413,12 @@ app.put('/api/campaigns/:id', requireAuth, async (req, res) => {
     const db  = await readDB();
     const idx = (db.campaigns || []).findIndex(c => c.id === id);
     if (idx === -1) return res.status(404).json({ error: 'Campanha não encontrada' });
+    const { premios: _antigos, ...resto } = db.campaigns[idx];
+    const premios = premiosDoBody(kpi, req.body.premios);
     db.campaigns[idx] = {
-      ...db.campaigns[idx], name: name.trim(), kpi, startDate, endDate, stores,
+      ...resto, name: name.trim(), kpi, startDate, endDate, stores,
       scope: scope === 'rede' ? 'rede' : 'loja',
+      ...(premios ? { premios } : {}),
     };
     await writeDB(db);
     res.json(db.campaigns[idx]);
@@ -11834,8 +11846,7 @@ app.get('/api/folha/:year/:month', requireAuth, async (req, res) => {
     const prevAjudaCusto = {};
     for (const boardData of Object.values(prevFolha)) {
       for (const [empId, entry] of Object.entries(boardData.entries || {})) {
-        // Premiação mensal é da campanha daquele mês: não vira sugestão do seguinte
-        const extras     = (entry.extras     || []).filter(x => x.nome && x.valor && !premiacaoMensal.RE_LINHA_FOLHA.test(x.nome));
+        const extras     = (entry.extras     || []).filter(x => x.nome && x.valor);
         const extrasDesc = (entry.extrasDesc || []).filter(x => x.nome && x.valor);
         if (extras.length || extrasDesc.length)
           prevExtras[empId] = { extras, extrasDesc };
@@ -11870,8 +11881,6 @@ app.get('/api/folha/:year/:month', requireAuth, async (req, res) => {
       premiacaoSemanalDetalhe,
       premiacaoSemanalGer,
       premiacaoSemanalGerDetalhe,
-      // Campanha do mês (tela Premiações): linhas de extras por colaborador, só com o mês fechado
-      premiacaoMensal: premiacaoMensalParaFolha(db, year, month),
       prevExtras,
       prevAjudaCusto,
       ...(() => {
@@ -15731,22 +15740,28 @@ async function pautaImgApagar(id) {
 app.get('/pauta', requireEscritorioOrAdmin, (req, res) =>
   res.sendFile(path.join(__dirname, 'public', 'pauta.html')));
 
-// ── Premiação mensal por % sobre a meta (campanha do mês) ─────────────────────
-// Regras e cálculo em services/premiacaoMensal.js. Os números de loja e vendedor
-// saem das mesmas funções da pauta (pautaTotaisLoja / pautaVendedores): o % que a
-// gerente ouve na reunião é o % que decide o prêmio.
-function premiacaoMensalDoMes(db, y, m) {
+// ── Prêmios da campanha (KPI % sobre a meta) ──────────────────────────────
+// A campanha (modal Campanhas) pode ter prêmios: loja ≥ limiar → gerente e
+// caixa; 1º lugar em % da meta individual; vendedor ≥ limiar; loja campeã →
+// confraternização. Regras e cálculo em services/premiacaoMensal.js; os números
+// de loja e vendedor saem das funções da pauta (pautaTotaisLoja /
+// pautaVendedores), então o % é o mesmo da reunião. Só mostra quem ganha:
+// NÃO lança nada na folha (decisão do Leonardo, 01/12/2026).
+// O cálculo é por mês (meta mensal): a campanha precisa começar e terminar no
+// mesmo mês.
+function premiosDaCampanha(db, camp) {
+  if (camp.kpi !== 'pct_meta' || !camp.premios?.ativo) return null;
+  const [y, m] = camp.startDate.split('-').map(Number);
+  if (camp.endDate.slice(0, 7) !== camp.startDate.slice(0, 7))
+    return { erro: 'Os prêmios são calculados por mês: a campanha precisa começar e terminar no mesmo mês.' };
   const mk     = monthKey(y, m);
   const mesFim = `${mk}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
-  const salva  = (db.premiacoesMensais || {})[mk] || null;
-  // Mês sem campanha salva: sugere a última salva (ou o padrão de dezembro)
-  const ultima = Object.keys(db.premiacoesMensais || {}).filter(k => k < mk).sort().pop();
-  const base   = salva || (ultima ? { ...db.premiacoesMensais[ultima], nome: '' } : {});
   const { fechado } = pautaCorte(y, m, todayBRT());
   const porId = new Map((db.employees || []).map(e => [e.id, e]));
+  const participa = b => camp.scope === 'rede' || (camp.stores || []).includes(b);
 
   const lojas = [], pessoas = [];
-  for (const board of PAUTA_BOARDS) {
+  for (const board of PAUTA_BOARDS.filter(participa)) {
     const t = pautaTotaisLoja(db, y, m, board);
     lojas.push({ board, label: BOARDS_LABEL[board] || board, meta: t.meta, venda: t.venda,
       projecao: t.projecao, pct: t.pct, pctProj: t.pctProj });
@@ -15760,41 +15775,18 @@ function premiacaoMensalDoMes(db, y, m) {
         ativoNoFim: vinculoNoDia(orig, mesFim), naLojaNoFim: lojaNoDia(orig, mesFim) === board });
     }
   }
-  const r = premiacaoMensal.calcular({ lojas, pessoas, fechado, config: base });
-  return { ...r, mes: mk, salva: !!salva, ativa: !!salva && r.config.ativa };
+  return { ...premiacaoMensal.calcular({ lojas, pessoas, fechado, config: camp.premios }), mes: mk };
 }
 
-// Linhas de extras da folha: só com a campanha salva e ativa e o mês fechado
-function premiacaoMensalParaFolha(db, y, m) {
-  const mk = monthKey(y, m);
-  const salva = (db.premiacoesMensais || {})[mk];
-  if (!salva || salva.ativa === false) return {};
-  try { return premiacaoMensal.linhasFolha(premiacaoMensalDoMes(db, y, m)); }
-  catch (e) { console.error('[premiação mensal] folha:', e.message); return {}; }
-}
-
-app.get('/premiacoes', requireEscritorioOrAdmin, (req, res) =>
-  res.sendFile(path.join(__dirname, 'public', 'premiacoes.html')));
-
-app.get('/api/premiacao-mensal/:year/:month', requireEscritorioOrAdmin, async (req, res) => {
+app.get('/api/campaigns/:id/premios', requireAuth, async (req, res) => {
   try {
-    const y = parseInt(req.params.year), m = parseInt(req.params.month);
-    if (!(y > 2000) || !(m >= 1 && m <= 12)) return res.status(400).json({ error: 'Mês inválido' });
-    res.json(premiacaoMensalDoMes(await readDB(), y, m));
-  } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-app.put('/api/premiacao-mensal/:year/:month', requireEscritorioOrAdmin, async (req, res) => {
-  try {
-    const y = parseInt(req.params.year), m = parseInt(req.params.month);
-    if (!(y > 2000) || !(m >= 1 && m <= 12)) return res.status(400).json({ error: 'Mês inválido' });
-    const mk = monthKey(y, m);
     const db = await readDB();
-    if (!db.premiacoesMensais) db.premiacoesMensais = {};
-    db.premiacoesMensais[mk] = { ...premiacaoMensal.normalizarConfig(req.body || {}),
-      salvaPor: req.session.user.username || req.session.user.name || '', salvaEm: new Date().toISOString() };
-    await writeDB(db, { caminhos: new Set([`premiacoesMensais.${mk}`]) });
-    res.json(premiacaoMensalDoMes(db, y, m));
+    const camp = (db.campaigns || []).find(c => c.id === parseInt(req.params.id));
+    if (!camp) return res.status(404).json({ error: 'Campanha não encontrada' });
+    const board = req.session.user.board;
+    if (board && camp.scope !== 'rede' && !(camp.stores || []).includes(board))
+      return res.status(403).json({ error: 'Sem permissão' });
+    res.json(premiosDaCampanha(db, camp) || { semPremios: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 

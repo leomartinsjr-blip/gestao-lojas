@@ -49,13 +49,12 @@ t('acumula: 1º lugar também leva o prêmio de 100%', () => {
   assert.strictEqual(valorDe(r, 1), 2250);
 });
 
-t('mês em curso usa o projetado e marca "no ritmo"; folha não recebe nada', () => {
+t('mês em curso usa o projetado e marca "no ritmo"', () => {
   const ls = lojas.map(l => ({ ...l, pct: 40, pctProj: l.pctProj }));
   const ps = pessoas.map(p => ({ ...p, pct: 30 }));
   const r = P.calcular({ lojas: ls, pessoas: ps, fechado: false, config: {} });
   assert.strictEqual(valorDe(r, 1, 'primeiro'), 1500);
   assert.ok(r.premios.every(p => p.status === 'no ritmo'));
-  assert.deepStrictEqual(P.linhasFolha(r), {});
 });
 
 t('sem ninguém acima de 100% não há 1º lugar nem loja campeã', () => {
@@ -64,13 +63,13 @@ t('sem ninguém acima de 100% não há 1º lugar nem loja campeã', () => {
   assert.strictEqual(r.campeas.length, 0);
 });
 
-t('linhas da folha por colaborador', () => {
+t('prêmios por colaborador (mês fechado = ganho)', () => {
   const r = P.calcular({ lojas, pessoas, fechado: true, config: {} });
-  const f = P.linhasFolha(r);
-  assert.strictEqual(f[1].length, 1);
-  assert.match(f[1][0].nome, /^Premiação mensal · 1º lugar \(130% da meta, maior da rede\)$/);
-  assert.ok(P.RE_LINHA_FOLHA.test(f[3][0].nome));
-  assert.strictEqual(f[3].reduce((s, x) => s + x.valor, 0), 2750);
+  const de = id => r.premios.filter(p => p.empId === id);
+  assert.strictEqual(de(1).length, 1);
+  assert.strictEqual(de(1)[0].detalhe, '130% da meta, maior da rede');
+  assert.ok(r.premios.every(p => p.status === 'ganho'));
+  assert.strictEqual(de(3).reduce((s, x) => s + x.valor, 0), 2750);
 });
 
 t('config: valores e limiar editáveis', () => {

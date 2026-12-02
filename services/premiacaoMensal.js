@@ -1,4 +1,5 @@
-// Premiação mensal por % sobre a meta (campanha do mês) — 01/12/2026.
+// Prêmios de campanha por % sobre a meta (modal Campanhas do gestão) — 01/12/2026.
+// Só calcula quem ganha; não lança nada na folha.
 //
 // Primeira campanha: dezembro/2026, com as regras de "Premiações DEZEMBRO 25":
 //   loja ≥ 100% da meta  → gerente R$ 2.000 · caixa R$ 300
@@ -7,7 +8,7 @@
 //                          (o 1º lugar não acumula os R$ 750, salvo com "acumula")
 //   loja com maior %     → confraternização até R$ 1.000 (fica fora da folha)
 // Tudo é sempre % sobre a meta, nunca valor vendido. Valores e limiar ficam na
-// config do mês (db.premiacoesMensais['YYYY-MM']) e são editáveis na tela.
+// campanha (campaign.premios) e são editáveis no formulário da campanha.
 //
 // Quem concorre segue a premiação semanal (calcPremiacaoSemanal no server.js):
 // vendedor, sub-gerente e gerente vendedor concorrem como vendedor; gerente e
@@ -16,7 +17,7 @@
 // do mês (desligado antes não recebe).
 //
 // Mês em curso: o % de referência é o projetado (a tela mostra quem está "no ritmo");
-// mês fechado: o % realizado, e só aí o prêmio vira "ganho" e vai para a folha.
+// mês fechado: o % realizado, e só aí o prêmio vira "ganho".
 
 const PADRAO = Object.freeze({
   limiar: 100, gerente: 2000, caixa: 300, primeiro: 1500, acima: 750,
@@ -121,16 +122,4 @@ function calcular({ lojas = [], pessoas = [], fechado = false, config }) {
   };
 }
 
-// Linhas para a folha: só mês fechado e campanha salva e ativa
-const NOME_TIPO = { primeiro: '1º lugar', acima: 'meta individual', gerente: 'gerente', caixa: 'caixa' };
-const RE_LINHA_FOLHA = /^premia[çc][ãa]o mensal/i;
-function linhasFolha(resultado) {
-  const out = {};
-  if (!resultado || !resultado.fechado) return out;
-  for (const p of resultado.premios) {
-    (out[p.empId] = out[p.empId] || []).push({ nome: `Premiação mensal · ${NOME_TIPO[p.tipo] || p.tipo} (${p.detalhe})`, valor: p.valor, board: p.board, tipo: p.tipo });
-  }
-  return out;
-}
-
-module.exports = { PADRAO, normalizarConfig, tipoCargo, calcular, linhasFolha, RE_LINHA_FOLHA };
+module.exports = { PADRAO, normalizarConfig, tipoCargo, calcular };

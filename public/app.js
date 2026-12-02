@@ -205,8 +205,6 @@ function applyUserPermissions(user) {
   if (conferenciaEl) conferenciaEl.style.display = (isAdmin || user.board === 'escritorio') ? 'flex' : 'none';
   const pautaEl = document.getElementById('pautaBtn');
   if (pautaEl) pautaEl.style.display = (isAdmin || user.board === 'escritorio') ? 'flex' : 'none';
-  const premiacoesEl = document.getElementById('premiacoesBtn');
-  if (premiacoesEl) premiacoesEl.style.display = (isAdmin || user.board === 'escritorio') ? 'flex' : 'none';
   const certificadosEl = document.getElementById('certificadosBtn');
   if (certificadosEl) certificadosEl.style.display = (isAdmin || user.board === 'escritorio') ? 'flex' : 'none';
   const contratosLocacaoEl = document.getElementById('contratosLocacaoBtn');
@@ -9726,6 +9724,7 @@ function renderCampanhasPanel() {
             <span class="camp-meta-pill">${KPI_LABELS[c.kpi] || c.kpi}</span>
             <span class="camp-meta-pill">${fmt(c.startDate)} → ${fmt(c.endDate)}</span>
             <span class="camp-meta-pill">${scopeLabel}</span>
+            ${c.kpi === 'pct_meta' && c.premios?.ativo ? '<span class="camp-meta-pill">🏆 Com prêmios</span>' : ''}
           </div>
         </div>
         <div class="camp-card-actions">
@@ -9799,8 +9798,10 @@ async function renderCampaignRanking(campaign) {
       </div>
     </div>
     <div class="camp-rank-list"><div class="camp-empty">Calculando ranking…</div></div>
+    <div class="camp-premios"></div>
   `;
   document.getElementById('campBackBtn').addEventListener('click', renderCampanhasPanel);
+  if (campaign.kpi === 'pct_meta' && campaign.premios?.ativo) renderCampaignPremios(campaign, body.querySelector('.camp-premios'));
 
   let ranking;
   try {
@@ -9849,12 +9850,44 @@ async function renderCampaignRanking(campaign) {
     rowsHtml || '<div class="camp-empty">Sem dados no período.</div>';
 }
 
+// Prêmios da campanha (% sobre a meta): quem está no ritmo (mês em curso) ou
+// quem ganhou (mês fechado). Só informa — nada vai para a folha.
+async function renderCampaignPremios(campaign, el) {
+  if (!el) return;
+  el.innerHTML = '<div class="camp-empty">Calculando prêmios…</div>';
+  let d;
+  try { d = await apiFetch('GET', `/api/campaigns/${campaign.id}/premios`); }
+  catch (e) { el.innerHTML = `<div class="camp-empty">Erro ao calcular os prêmios: ${e.message}</div>`; return; }
+  if (d.erro) { el.innerHTML = `<div class="camp-empty">${d.erro}</div>`; return; }
+  if (d.semPremios) { el.innerHTML = ''; return; }
+  const nomeTipo = { primeiro: '1º lugar da rede', acima: 'Bateu a meta', gerente: 'Gerente · loja bateu', caixa: 'Caixa · loja bateu' };
+  const ordem = { primeiro: 0, gerente: 1, caixa: 2, acima: 3 };
+  const lista = [...(d.premios || [])].sort((a, b) => (ordem[a.tipo] ?? 9) - (ordem[b.tipo] ?? 9) || b.valor - a.valor);
+  const situ = d.fechado ? 'Ganhadores' : 'No ritmo para ganhar (pela projeção do mês)';
+  const linha = (nome, board, tipo, detalhe, valor) => {
+    const cor = BOARDS[board]?.color || 'var(--muted)';
+    return `<div class="camp-rank-row">
+      <div class="camp-rank-pos" style="font-size:1rem">${tipo === 'primeiro' ? '🏆' : tipo === 'confra' ? '🎉' : '✓'}</div>
+      <div class="camp-rank-info"><div class="camp-rank-name">${nome}</div>
+        <div class="camp-rank-store" style="color:${cor}">${BOARDS[board]?.label || board} · ${nomeTipo[tipo] || 'Loja campeã · confraternização'} · ${detalhe}</div></div>
+      <div class="camp-rank-val">${fmtBRL(valor)}</div></div>`;
+  };
+  const rows = lista.map(p => linha(p.nome, p.board, p.tipo, p.detalhe, p.valor)).join('')
+    + (d.campeas || []).map(l => linha(l.label, l.board, 'confra', `${String(Math.round(l.ref * 10) / 10).replace('.', ',')}% da meta, maior da rede`, l.valor)).join('');
+  el.innerHTML = `
+    <div class="camp-premios-hdr"><strong>Prêmios</strong> · ${situ}${lista.length ? ` · ${fmtBRL(d.total)} em prêmios${d.campeas?.length ? ' + confraternização' : ''}` : ''}</div>
+    <div class="camp-rank-list">${rows || `<div class="camp-empty">${d.fechado ? 'Ninguém atingiu' : 'Ninguém está no ritmo de atingir'} ${d.config?.limiar || 100}% da meta.</div>`}</div>
+    <div style="font-size:.72rem;color:var(--muted);margin-top:6px">Só informa os ganhadores: nada é lançado na folha.</div>`;
+}
+
 function renderCampaignForm(campaign) {
   const isEdit    = !!campaign;
   const body      = document.getElementById('campanhasBody');
   const today     = new Date().toISOString().slice(0, 10);
   const curScope  = campaign?.scope || 'loja';
   const ALL_STORE_KEYS = Object.keys(BOARDS).filter(k => k !== 'admin');
+  // Prêmios (só em % sobre a meta). Padrão = regras de dezembro
+  const pr = { ativo: false, limiar: 100, gerente: 2000, caixa: 300, primeiro: 1500, acima: 750, acumula: false, confraternizacao: 1000, ...(campaign?.premios || {}) };
 
   const storeOpts = ALL_STORE_KEYS.map(k => {
     const v       = BOARDS[k];
@@ -9912,6 +9945,23 @@ function renderCampaignForm(campaign) {
           <label>Lojas participantes</label>
           <div class="camp-store-checks">${storeOpts}</div>
         </div>
+        <div class="camp-form-field camp-field-wide" id="campPremiosField" style="${(campaign?.kpi || 'vendas') === 'pct_meta' ? '' : 'display:none'}">
+          <label class="camp-store-check" style="font-weight:600"><input type="checkbox" id="campPremAtivo" ${pr.ativo ? 'checked' : ''}> Esta campanha tem prêmios</label>
+          <div id="campPremGrid" class="camp-prem-grid" style="${pr.ativo ? '' : 'display:none'}">
+            <div class="camp-form-field"><label>Bate a meta com (%)</label><input type="number" id="campPremLimiar" class="camp-input" min="1" step="1" value="${pr.limiar}"></div>
+            <div class="camp-form-field"><label>Gerente · loja bateu (R$)</label><input type="number" id="campPremGerente" class="camp-input" min="0" step="50" value="${pr.gerente}"></div>
+            <div class="camp-form-field"><label>Caixa · loja bateu (R$)</label><input type="number" id="campPremCaixa" class="camp-input" min="0" step="50" value="${pr.caixa}"></div>
+            <div class="camp-form-field"><label>1º lugar em % da meta (R$)</label><input type="number" id="campPremPrimeiro" class="camp-input" min="0" step="50" value="${pr.primeiro}"></div>
+            <div class="camp-form-field"><label>Vendedor que bateu (R$)</label><input type="number" id="campPremAcima" class="camp-input" min="0" step="50" value="${pr.acima}"></div>
+            <div class="camp-form-field"><label>Confraternização · loja campeã (R$)</label><input type="number" id="campPremConfra" class="camp-input" min="0" step="50" value="${pr.confraternizacao}"></div>
+            <label class="camp-store-check camp-field-wide"><input type="checkbox" id="campPremAcumula" ${pr.acumula ? 'checked' : ''}> O 1º lugar também leva o prêmio de quem bateu a meta</label>
+            <div class="camp-field-wide" style="font-size:.75rem;color:var(--muted);line-height:1.5">
+              Calculado por mês, com a mesma meta e o mesmo % da Pauta: a campanha precisa começar e terminar no mesmo mês.
+              Durante o mês mostra quem está no ritmo (pela projeção); depois que o mês fecha, mostra quem ganhou.
+              Só informa os ganhadores: <strong>nada é lançado na folha</strong>.
+            </div>
+          </div>
+        </div>
       </div>
       <div class="camp-form-actions">
         <button class="folgas-cancel-btn" id="campFormCancelBtn">Cancelar</button>
@@ -9924,6 +9974,10 @@ function renderCampaignForm(campaign) {
   document.getElementById('campKpi').addEventListener('change', e => {
     document.getElementById('campKpiHint').style.display = isKpiLoja(e.target.value) ? '' : 'none';
     document.getElementById('campKpiHintCrm').style.display = isKpiCrm(e.target.value) ? '' : 'none';
+    document.getElementById('campPremiosField').style.display = e.target.value === 'pct_meta' ? '' : 'none';
+  });
+  document.getElementById('campPremAtivo').addEventListener('change', e => {
+    document.getElementById('campPremGrid').style.display = e.target.checked ? '' : 'none';
   });
 
   // Toggle store selector based on scope
@@ -9953,8 +10007,18 @@ function renderCampaignForm(campaign) {
     if (end < start)                 return toast('Data fim deve ser após a data início', 'warn');
     if (scope === 'loja' && !stores.length) return toast('Selecione ao menos uma loja', 'warn');
 
+    const comPremios = kpi === 'pct_meta' && document.getElementById('campPremAtivo').checked;
+    if (comPremios && start.slice(0, 7) !== end.slice(0, 7))
+      return toast('Com prêmios, a campanha precisa começar e terminar no mesmo mês', 'warn');
+    const n = id => parseFloat(document.getElementById(id).value) || 0;
+    const premios = comPremios ? {
+      ativo: true, limiar: n('campPremLimiar') || 100, gerente: n('campPremGerente'), caixa: n('campPremCaixa'),
+      primeiro: n('campPremPrimeiro'), acima: n('campPremAcima'), confraternizacao: n('campPremConfra'),
+      acumula: document.getElementById('campPremAcumula').checked,
+    } : null;
+
     try {
-      const payload = { name, kpi, startDate: start, endDate: end, stores, scope };
+      const payload = { name, kpi, startDate: start, endDate: end, stores, scope, premios };
       if (isEdit) {
         const updated = await apiFetch('PUT', `/api/campaigns/${campaign.id}`, payload);
         const idx = (S.campaigns || []).findIndex(c => c.id === campaign.id);
