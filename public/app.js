@@ -2296,7 +2296,7 @@ function renderDashboard() {
         const color = BOARDS[board]?.color || 'var(--muted)';
         const name  = porLoja ? (BOARDS[board]?.label || board) : (r.emp.apelido || r.emp.name.split(' ')[0]);
         return `<div class="camp-dash-row">
-          <span class="camp-dash-pos">${i < 3 ? medals[i] : `#${i+1}`}</span>
+          <span class="camp-dash-pos">${i < 3 && r.kpiValue > 0 ? medals[i] : `<span class="camp-dash-num">${i+1}</span>`}</span>
           <span class="camp-dash-name">${name}</span>
           <div class="camp-dash-bar-wrap"><div class="camp-dash-bar" style="width:${Math.min(100, pct).toFixed(1)}%;background:${color}"></div></div>
           <span class="camp-dash-val">${formatKpiValue(camp.kpi, r.kpiValue)}</span>
