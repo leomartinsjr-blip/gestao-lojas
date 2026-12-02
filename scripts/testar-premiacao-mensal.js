@@ -10,7 +10,7 @@ const lojas = [
   { board: 'contagem', label: 'CONTAGEM', meta: 100000, venda: 105000, pct: 105, pctProj: 105 },
   { board: 'delrey', label: 'DEL REY', meta: 100000, venda: 90000, pct: 90, pctProj: 90 },
 ];
-const pessoa = (id, board, cargo, pct, extra = {}) => ({ id, nome: 'P' + id, board, cargo, isVendedor: !/^gerente$|caixa/i.test(cargo), meta: 10000, pct, pctProj: pct, ativoNoFim: true, naLojaNoFim: true, ...extra });
+const pessoa = (id, board, cargo, pct, extra = {}) => ({ id, nome: 'P' + id, board, cargo, isVendedor: !/^gerente$|caixa/i.test(cargo), meta: 10000, venda: (pct || 0) * 100, pct, pctProj: pct, ativoNoFim: true, naLojaNoFim: true, ...extra });
 const pessoas = [
   pessoa(1, 'minas', 'Vendedor', 130),
   pessoa(2, 'minas', 'Vendedor', 101),
@@ -44,6 +44,18 @@ t('mês fechado: prêmios pelas regras de dezembro', () => {
   assert.ok(r.premios.every(p => p.status === 'ganho'));
 });
 
+t('1º lugar é o maior valor vendido entre quem passou da meta, não o maior %', () => {
+  // P2 tem só 101% da meta, mas a meta dele é maior: vendeu R$ 25.250 contra R$ 13.000 do P1 (130%)
+  const ps = pessoas.map(p => p.id === 2 ? { ...p, meta: 25000, venda: 25250 } : p);
+  const r = P.calcular({ lojas, pessoas: ps, fechado: true, config: {} });
+  assert.strictEqual(valorDe(r, 2, 'primeiro'), 1000);
+  assert.strictEqual(valorDe(r, 2, 'acima'), 0, '1º lugar leva só o dele');
+  assert.strictEqual(valorDe(r, 1), 500, 'P1 bateu a meta, leva o de meta individual');
+  // quem vendeu mais mas não bateu a meta não concorre
+  const ps2 = pessoas.map(p => p.id === 4 ? { ...p, meta: 50000, venda: 49950 } : p);
+  assert.strictEqual(valorDe(P.calcular({ lojas, pessoas: ps2, fechado: true, config: {} }), 1, 'primeiro'), 1000);
+});
+
 t('acumula: 1º lugar também leva o prêmio de 100%', () => {
   const r = P.calcular({ lojas, pessoas, fechado: true, config: { acumula: true } });
   assert.strictEqual(valorDe(r, 1), 1500);
@@ -67,7 +79,7 @@ t('prêmios por colaborador (mês fechado = ganho)', () => {
   const r = P.calcular({ lojas, pessoas, fechado: true, config: {} });
   const de = id => r.premios.filter(p => p.empId === id);
   assert.strictEqual(de(1).length, 1);
-  assert.strictEqual(de(1)[0].detalhe, '130% da meta, maior da rede');
+  assert.strictEqual(de(1)[0].detalhe, 'R$ 13.000 vendidos (130% da meta), maior venda da rede');
   assert.ok(r.premios.every(p => p.status === 'ganho'));
   assert.strictEqual(de(3).reduce((s, x) => s + x.valor, 0), 2500);
 });

@@ -205,6 +205,8 @@ function applyUserPermissions(user) {
   if (conferenciaEl) conferenciaEl.style.display = (isAdmin || user.board === 'escritorio') ? 'flex' : 'none';
   const pautaEl = document.getElementById('pautaBtn');
   if (pautaEl) pautaEl.style.display = (isAdmin || user.board === 'escritorio') ? 'flex' : 'none';
+  const premiacoesEl = document.getElementById('premiacoesBtn');
+  if (premiacoesEl) premiacoesEl.style.display = (isAdmin || user.board === 'escritorio') ? 'flex' : 'none';
   const certificadosEl = document.getElementById('certificadosBtn');
   if (certificadosEl) certificadosEl.style.display = (isAdmin || user.board === 'escritorio') ? 'flex' : 'none';
   const contratosLocacaoEl = document.getElementById('contratosLocacaoBtn');

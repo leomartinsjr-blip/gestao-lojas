@@ -1,13 +1,16 @@
 // Prêmios de campanha por % sobre a meta (modal Campanhas do gestão) — 01/12/2026.
-// Só calcula quem ganha; não lança nada na folha.
+// Só calcula quem ganha; não lança nada sozinho na folha (a tela /premiacoes
+// lista o que lançar à mão).
 //
 // Primeira campanha: dezembro/2026, com as regras de "Premiações DEZEMBRO 26":
 //   loja ≥ 100% da meta  → gerente R$ 2.000 · caixa R$ 300
-//   vendedores           → 1º lugar da rede em % sobre a meta individual (≥ 100%) R$ 1.000
+//   vendedores           → 1º lugar = MAIOR VALOR VENDIDO entre quem passou de 100%
+//                          da meta individual R$ 1.000
 //                          todo vendedor ≥ 100% da meta individual R$ 500
-//                          (o 1º lugar não acumula os R$ 500, salvo com "acumula")
+//                          (o 1º lugar leva só o dele, salvo com "acumula")
 //   loja com maior %     → confraternização até R$ 1.000 (fica fora da folha)
-// Tudo é sempre % sobre a meta, nunca valor vendido. Valores e limiar ficam na
+// Vale de 01/12 a 31/12. Bater a meta é sempre % sobre a meta; só o 1º lugar
+// olha o valor vendido (Leonardo, 01/12/2026). Valores e limiar ficam na
 // campanha (campaign.premios) e são editáveis no formulário da campanha.
 //
 // Quem concorre segue a premiação semanal (calcPremiacaoSemanal no server.js):
@@ -89,15 +92,19 @@ function calcular({ lojas = [], pessoas = [], fechado = false, config }) {
     .map(p => ({ ...p, ref: ref(p), elegivel: elegivelNoFim(p) }))
     .sort((a, b) => (b.ref ?? -1) - (a.ref ?? -1));
 
+  // 1º lugar: o MAIOR VALOR VENDIDO entre quem passou da meta individual
+  // (mês em curso: o vendido projetado; fechado: o realizado)
+  const valorRef = v => (fechado ? v.venda : (v.projecao ?? v.venda)) || 0;
   const concorrem = vendedores.filter(v => v.elegivel && bate(v.ref));
-  const lider = concorrem[0];
-  const primeiros = lider ? concorrem.filter(v => r1(v.ref) === r1(lider.ref)) : [];
+  const topo = concorrem.reduce((m, v) => Math.max(m, valorRef(v)), 0);
+  const primeiros = topo > 0 ? concorrem.filter(v => Math.round(valorRef(v)) === Math.round(topo)) : [];
+  const brl0 = v => 'R$ ' + Math.round(v).toLocaleString('pt-BR');
   for (const v of vendedores) {
     v.primeiro = primeiros.includes(v);
     v.bateu = bate(v.ref);
     v.premios = [];
     if (!v.elegivel) continue;
-    if (v.primeiro) { v.premios.push('primeiro'); premio(v, 'primeiro', cfg.primeiro, `${fmtPct(v.ref)} da meta, maior da rede`); }
+    if (v.primeiro) { v.premios.push('primeiro'); premio(v, 'primeiro', cfg.primeiro, `${brl0(valorRef(v))} vendidos (${fmtPct(v.ref)} da meta), maior venda da rede`); }
     if (v.bateu && (!v.primeiro || cfg.acumula)) { v.premios.push('acima'); premio(v, 'acima', cfg.acima, `${fmtPct(v.ref)} da meta`); }
   }
 

@@ -15778,6 +15778,37 @@ function premiosDaCampanha(db, camp) {
   return { ...premiacaoMensal.calcular({ lojas, pessoas, fechado, config: camp.premios }), mes: mk };
 }
 
+// Tela /premiacoes: o que lançar à mão na folha do mês. Usa a campanha de
+// % sobre a meta com prêmios daquele mês; em dezembro/2026, sem campanha
+// cadastrada, usa as regras de "Premiações DEZEMBRO 26" (01/12 a 31/12).
+const PREMIOS_DEZ_2026 = { id: 0, name: 'Premiações Dezembro 26', kpi: 'pct_meta', scope: 'rede', stores: [],
+  startDate: '2026-12-01', endDate: '2026-12-31', premios: { ativo: true, ...premiacaoMensal.PADRAO } };
+function campanhaDePremiosDoMes(db, mk) {
+  const c = (db.campaigns || []).filter(x => x.kpi === 'pct_meta' && x.premios?.ativo && x.startDate.slice(0, 7) === mk)
+    .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))[0];
+  if (c) return { camp: c, origem: 'campanha' };
+  if (mk === '2026-12') return { camp: PREMIOS_DEZ_2026, origem: 'padrao' };
+  return null;
+}
+
+app.get('/premiacoes', requireEscritorioOrAdmin, (req, res) =>
+  res.sendFile(path.join(__dirname, 'public', 'premiacoes.html')));
+
+app.get('/api/premiacao-mensal/:year/:month', requireEscritorioOrAdmin, async (req, res) => {
+  try {
+    const y = parseInt(req.params.year), m = parseInt(req.params.month);
+    if (!(y > 2000) || !(m >= 1 && m <= 12)) return res.status(400).json({ error: 'Mês inválido' });
+    const db = await readDB();
+    const achou = campanhaDePremiosDoMes(db, monthKey(y, m));
+    if (!achou) return res.json({ semCampanha: true, mes: monthKey(y, m) });
+    const r = premiosDaCampanha(db, achou.camp);
+    if (r?.erro) return res.json({ semCampanha: true, erro: r.erro, mes: monthKey(y, m) });
+    const c = achou.camp;
+    res.json({ ...r, origem: achou.origem, ativa: true,
+      campanha: { id: c.id, nome: c.name, inicio: c.startDate, fim: c.endDate, scope: c.scope } });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 app.get('/api/campaigns/:id/premios', requireAuth, async (req, res) => {
   try {
     const db = await readDB();
