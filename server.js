@@ -3362,6 +3362,12 @@ app.put('/api/weekly-metas/:year/:month/:weekStart/:empId', requireAuth, async (
 });
 
 // ── GET /api/campaigns ────────────────────────────────────────────────────
+// Quem participa: as lojas marcadas na campanha. Campanha de rede sem lojas
+// marcadas (antiga ou o padrão de dezembro) vale para todas.
+function participaCampanha(camp, board) {
+  return (camp.stores || []).length ? camp.stores.includes(board) : camp.scope === 'rede';
+}
+
 // Prêmios só valem em campanha de % sobre a meta; sem "ativo" a campanha fica sem prêmios
 function premiosDoBody(kpi, p) {
   if (kpi !== 'pct_meta' || !p || !p.ativo) return null;
@@ -3466,7 +3472,7 @@ app.get('/api/campaigns/:id/ranking-lojas', requireAuth, async (req, res) => {
     }
 
     const { porLoja } = await computeConferenciaDashboard(camp.startDate, camp.endDate);
-    const participa = b => camp.scope === 'rede' || (camp.stores || []).includes(b);
+    const participa = b => participaCampanha(camp, b);
 
     const ranking = porLoja
       .filter(l => !l.erro && participa(l.board) && l.vlrLiquido > 0)
@@ -3504,7 +3510,7 @@ app.get('/api/campaigns/:id/ranking-crm', requireAuth, async (req, res) => {
     }
 
     const microvix = Object.keys(JSON.parse(process.env.MICROVIX_LOJAS || '{}')).filter(b => b !== 'site');
-    const lojas = camp.scope === 'rede' ? microvix : microvix.filter(b => (camp.stores || []).includes(b));
+    const lojas = microvix.filter(b => participaCampanha(camp, b));
     const hoje = todayBRT();
     if (!lojas.length || camp.startDate > hoje) return res.json({ kpi: camp.kpi, ranking: [] });
 
@@ -15758,7 +15764,7 @@ function premiosDaCampanha(db, camp) {
   const mesFim = `${mk}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
   const { fechado } = pautaCorte(y, m, todayBRT());
   const porId = new Map((db.employees || []).map(e => [e.id, e]));
-  const participa = b => camp.scope === 'rede' || (camp.stores || []).includes(b);
+  const participa = b => participaCampanha(camp, b);
 
   const lojas = [], pessoas = [];
   for (const board of PAUTA_BOARDS.filter(participa)) {

@@ -2313,7 +2313,7 @@ function renderDashboard() {
     // Ranking inicial: só S.vsales (rápido, sempre disponível).
     // KPI de loja não vem de S.vsales — fica vazio e é buscado no backend abaixo.
     const campEmps = campBackend ? [] : S.employees.filter(e =>
-      isVend(e) && !e.inativo && (camp.scope === 'rede' || camp.stores.includes(e.board))
+      isVend(e) && !e.inativo && participaCamp(camp, e.board)
     );
     const quickRanking = campEmps.map(emp => {
       const entries = (S.vsales[emp.id] || {}).entries || {};
@@ -9575,6 +9575,17 @@ function initFuncionariosModal() {
 }
 
 // ── Campanhas ─────────────────────────────────────────────────────────────
+// Quem participa da campanha: as lojas marcadas. Campanha de rede antiga sem
+// lojas marcadas vale para todas. ("Rede" diz quem vê a campanha.)
+// Rótulo das lojas participantes: "Toda a Rede" só quando estão todas as lojas de venda
+const LOJAS_VENDA = ['delrey', 'minas', 'contagem', 'estacao', 'tommy', 'lez', 'site'];
+const lojasDaCamp = c => {
+  const st = (c.stores || []).filter(s => !['escritorio', 'surfers', 'total', 'admin'].includes(s));
+  if (!st.length || LOJAS_VENDA.every(b => st.includes(b))) return c.scope === 'rede' ? 'Toda a Rede' : st.map(s => BOARDS[s]?.label || s).join(', ');
+  return st.map(s => BOARDS[s]?.label || s).join(', ');
+};
+const participaCamp = (c, board) => (c.stores || []).length ? c.stores.includes(board) : c.scope === 'rede';
+
 const KPI_LABELS = {
   vendas:       'Vendas (R$)',
   pct_meta:     '% sobre Meta',
@@ -9639,7 +9650,7 @@ async function calcCampaignRanking(campaign) {
 
   const emps = S.employees.filter(e =>
     isVend(e) &&
-    (campaign.scope === 'rede' || campaign.stores.includes(e.board))
+    participaCamp(campaign, e.board)
   );
   const months = _campMonthsInRange(campaign.startDate, campaign.endDate);
 
@@ -9715,7 +9726,7 @@ function renderCampanhasPanel() {
     const isPast   = c.endDate < today;
     const statusCls   = isPast ? 'camp-status-past' : isActive ? 'camp-status-active' : 'camp-status-future';
     const statusLabel = isPast ? 'Encerrada' : isActive ? 'Em andamento' : 'Futura';
-    const scopeLabel  = c.scope === 'rede' ? 'Toda a Rede' : c.stores.map(s => BOARDS[s]?.label || s).join(', ');
+    const scopeLabel  = lojasDaCamp(c);
     const scopeBadge  = c.scope === 'rede'
       ? '<span class="camp-scope-badge camp-scope-rede">Rede</span>'
       : '<span class="camp-scope-badge camp-scope-loja">Loja</span>';
@@ -9783,9 +9794,7 @@ async function renderCampaignRanking(campaign) {
   const isPast   = campaign.endDate < today;
   const statusCls   = isPast ? 'camp-status-past' : isActive ? 'camp-status-active' : 'camp-status-future';
   const statusLabel = isPast ? 'Encerrada' : isActive ? 'Em andamento' : 'Futura';
-  const storeLabels = campaign.scope === 'rede'
-    ? 'Toda a Rede'
-    : campaign.stores.map(s => BOARDS[s]?.label || s).join(', ');
+  const storeLabels = lojasDaCamp(campaign);
   const scopeBadge = campaign.scope === 'rede'
     ? '<span class="camp-scope-badge camp-scope-rede">Rede</span>'
     : '<span class="camp-scope-badge camp-scope-loja">Loja</span>';
@@ -9945,8 +9954,9 @@ function renderCampaignForm(campaign) {
           <label>Data Fim</label>
           <input type="date" id="campEnd" class="camp-input" value="${campaign?.endDate || today}">
         </div>
-        <div class="camp-form-field camp-field-wide" id="campStoresField" ${curScope === 'rede' ? 'style="display:none"' : ''}>
+        <div class="camp-form-field camp-field-wide" id="campStoresField">
           <label>Lojas participantes</label>
+          <div style="font-size:.75rem;color:var(--muted)">Só as lojas marcadas entram no ranking e nos prêmios. "Por Rede" faz todas as lojas verem a campanha.</div>
           <div class="camp-store-checks">${storeOpts}</div>
         </div>
         <div class="camp-form-field camp-field-wide" id="campPremiosField" style="${(campaign?.kpi || 'vendas') === 'pct_meta' ? '' : 'display:none'}">
@@ -9987,8 +9997,10 @@ function renderCampaignForm(campaign) {
   // Toggle store selector based on scope
   body.querySelectorAll('input[name="campScope"]').forEach(radio => {
     radio.addEventListener('change', () => {
-      const isRede = radio.value === 'rede';
-      document.getElementById('campStoresField').style.display = isRede ? 'none' : '';
+      // Rede sem nenhuma loja marcada: já marca as lojas de venda (dá para desmarcar)
+      const checks = [...body.querySelectorAll('.camp-store-checks input')];
+      if (radio.value === 'rede' && !checks.some(x => x.checked))
+        checks.forEach(x => { x.checked = !['escritorio', 'surfers', 'total'].includes(x.value); });
       body.querySelectorAll('.camp-scope-opt').forEach(lbl => lbl.classList.remove('active'));
       radio.closest('.camp-scope-opt').classList.add('active');
     });
@@ -10002,14 +10014,13 @@ function renderCampaignForm(campaign) {
     const start = document.getElementById('campStart').value;
     const end   = document.getElementById('campEnd').value;
     const scope = body.querySelector('input[name="campScope"]:checked')?.value || 'loja';
-    const stores = scope === 'rede'
-      ? ALL_STORE_KEYS
-      : [...document.querySelectorAll('.camp-store-checks input:checked')].map(x => x.value);
+    // Nas duas abrangências participam só as lojas marcadas ("Rede" = todas as lojas veem a campanha)
+    const stores = [...document.querySelectorAll('.camp-store-checks input:checked')].map(x => x.value);
 
     if (!name)                       return toast('Informe o nome da campanha', 'warn');
     if (!start || !end)              return toast('Informe as datas', 'warn');
     if (end < start)                 return toast('Data fim deve ser após a data início', 'warn');
-    if (scope === 'loja' && !stores.length) return toast('Selecione ao menos uma loja', 'warn');
+    if (!stores.length) return toast('Selecione ao menos uma loja participante', 'warn');
 
     const comPremios = kpi === 'pct_meta' && document.getElementById('campPremAtivo').checked;
     if (comPremios && start.slice(0, 7) !== end.slice(0, 7))
@@ -15868,7 +15879,7 @@ function _openIndevaCampanhasOverlay() {
     const camp = activeCamps[0];
     const campEmps = (S.employees||[]).filter(e =>
       isVend(e) && !e.inativo &&
-      (camp.scope === 'rede' || (camp.stores||[]).includes(e.board))
+      participaCamp(camp, e.board)
     );
     const ranking = campEmps.map(emp => {
       const entries = (S.vsales?.[emp.id]||{}).entries || {};
