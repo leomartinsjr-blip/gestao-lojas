@@ -555,6 +555,15 @@ async function loadPeriod() {
     FP.dadosLojaLojas          = d.dadosLojaLojas          || [];
     FP.valoresLoja             = d.valoresLoja             || {};
     FP.cadastrosSite           = d.cadastrosSite           || null;
+    FP.faturamentoLoja         = d.faturamentoLoja         || {};
+    // Balanço do mês da folha, por loja (o mais recente, se houver mais de um).
+    // Falhar aqui não pode travar a folha.
+    FP.balancos = {};
+    try {
+      const b = await apiFetch(`/api/balancos?mes=${monthKey()}`);
+      for (const x of (b.balancos || []))
+        if (x.resumo && !FP.balancos[x.board]) FP.balancos[x.board] = x;
+    } catch (e) { console.warn('balanços do mês:', e.message); }
     FP.mensal = {
       diasUteis:        d.folhaMensal?.diasUteis        || 22,
       domingosFeriados: d.folhaMensal?.domingosFeriados || 4,
@@ -1446,6 +1455,96 @@ function feriadoNota(emp) {
   return `<span class="fp-field-hint">Loja em Ação: ${faltasTexto(d.feriados)}${v ? ` · ${d.feriados.length} × ${brl(v)}` : ' · <span style="color:var(--warn)">sem valor no quadro</span>'}</span>`;
 }
 
+// ── Premiação de balanço ──────────────────────────────────────────────────
+// Loja com balanço no mês da folha: mostra o resultado e sugere a premiação.
+// Vale quando a perda do balanço fica abaixo de 0,5% do faturamento do mês
+// da folha + mês anterior (R$ 800). Às vezes a conta é feita sobre um mês só
+// — aí metade (R$ 400). Nada entra sozinho: o botão lança a linha.
+const PREMIO_BALANCO     = 800;
+const PREMIO_BALANCO_PCT = 0.5;
+const RE_PREM_BALANCO    = /balan[cç]o/i;
+
+function balancoDaLoja(board = FP.board) {
+  const bal = FP.balancos?.[board];
+  if (!bal?.resumo) return null;
+  const r     = bal.resumo;
+  const final = r2((r.impactoConfirmado || 0) + (r.impactoApurar || 0));
+  const perda = final < 0 ? -final : 0;
+  const fat   = FP.faturamentoLoja?.[board] || {};
+  const atual = r2(fat.atual || 0), anterior = r2(fat.anterior || 0);
+  const lim2  = r2((atual + anterior) * PREMIO_BALANCO_PCT / 100);
+  const lim1  = r2(atual * PREMIO_BALANCO_PCT / 100);
+  return {
+    bal, final, perda, atual, anterior, lim2, lim1,
+    apurar: r2(r.impactoApurar || 0),
+    pct2: atual + anterior > 0 ? perda / (atual + anterior) * 100 : null,
+    pct1: atual > 0 ? perda / atual * 100 : null,
+    ok2: atual + anterior > 0 && perda < lim2,
+    ok1: atual > 0 && perda < lim1,
+  };
+}
+
+function buildBalancoBox(emp) {
+  const s = balancoDaLoja();
+  if (!s) return '';
+  const { bal } = s;
+  const e      = FP.folha[FP.board]?.entries?.[emp.id] || {};
+  const linha  = (e.extras || []).find(x => RE_PREM_BALANCO.test(x.nome || '') && !x._prev);
+  const fmtPct = p => p == null ? '—' : p.toFixed(2).replace('.', ',') + '%';
+  const dt     = bal.data ? `${bal.data.slice(8,10)}/${bal.data.slice(5,7)}` : '';
+  const aberto = bal.status !== 'finalizado';
+  const corRes = s.final < 0 ? 'var(--down)' : 'var(--up)';
+  const sugestao = s.ok2 ? PREMIO_BALANCO : 0;
+  const trava  = empCongelado(emp.id);
+  const btn = (v, txt, dest) => trava ? '' :
+    `<button class="fp-btn" style="padding:.2rem .6rem;font-size:.72rem;${dest ? 'border-color:var(--up);color:var(--up)' : ''}"
+       onclick="fpAplicarPremBalanco(${emp.id},${v})">${txt}</button>`;
+  const linhaOk = (ok, rot, pct, lim, valor) =>
+    `<div style="display:flex;gap:.5rem;align-items:center;flex-wrap:wrap">
+       <span style="color:${ok ? 'var(--up)' : 'var(--down)'}">${ok ? '✔' : '✘'}</span>
+       <span>${rot}: perda ${fmtPct(pct)} — limite ${brl(lim)} (${PREMIO_BALANCO_PCT.toString().replace('.', ',')}%)</span>
+       <span style="color:var(--muted)">→ ${brl(valor)}</span>
+     </div>`;
+  return `<div class="fp-bal-box" id="fp-bal-${emp.id}"
+      style="border:1px solid var(--border);border-left:3px solid ${s.ok2 ? 'var(--up)' : s.ok1 ? 'var(--warn)' : 'var(--down)'};border-radius:8px;padding:.6rem .8rem;margin-bottom:.75rem;font-size:.78rem">
+    <div style="display:flex;gap:.75rem;align-items:center;flex-wrap:wrap;margin-bottom:.35rem">
+      <b>Balanço do mês</b>
+      <span style="color:var(--muted)">contagem ${dt}${aberto ? ` · <span style="color:var(--warn)">${bal.status === 'recontagem' ? 'em recontagem' : bal.status}</span>` : ' · finalizado'}</span>
+      <span>Resultado <b style="color:${corRes}">${brl(s.final)}</b>${s.apurar ? ` <span style="color:var(--warn)">(${brl(s.apurar)} ainda a apurar)</span>` : ''}</span>
+      <a href="/balanco" target="_blank" style="margin-left:auto;font-size:.72rem;color:var(--accent)">abrir balanço ↗</a>
+    </div>
+    <div style="color:var(--muted);margin-bottom:.35rem">Faturamento: ${MONTHS_PT[FP.month - 1]} ${brl(s.atual)} · mês anterior ${brl(s.anterior)}</div>
+    ${linhaOk(s.ok2, '2 meses', s.pct2, s.lim2, PREMIO_BALANCO)}
+    ${linhaOk(s.ok1, '1 mês', s.pct1, s.lim1, PREMIO_BALANCO / 2)}
+    <div style="display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin-top:.5rem">
+      <span>Sugestão: <b>${sugestao ? brl(sugestao) : 'sem premiação'}</b>${aberto ? ' <span style="color:var(--warn)">— balanço ainda não finalizado</span>' : ''}</span>
+      ${linha ? `<span style="color:var(--up)">lançado na folha: ${brl(linha.valor)}</span>` : ''}
+      <span style="margin-left:auto;display:flex;gap:.4rem">
+        ${btn(PREMIO_BALANCO, `Lançar ${brl(PREMIO_BALANCO)}`, s.ok2)}
+        ${btn(PREMIO_BALANCO / 2, `Lançar ${brl(PREMIO_BALANCO / 2)} (1 mês)`, !s.ok2 && s.ok1)}
+        ${linha ? btn(0, 'Tirar', false) : ''}
+      </span>
+    </div>
+  </div>`;
+}
+
+// Lança (ou atualiza / tira) a linha "Premiação balanço" nos proventos
+function fpAplicarPremBalanco(empId, valor) {
+  if (empCongelado(empId)) return;
+  const entry  = ensureEntry(empId);
+  const extras = entry.extras = (entry.extras || []).filter(x => !(x._prev && RE_PREM_BALANCO.test(x.nome || '')));
+  const idx    = extras.findIndex(x => RE_PREM_BALANCO.test(x.nome || ''));
+  if (!valor) { if (idx >= 0) extras.splice(idx, 1); }
+  else if (idx >= 0) extras[idx] = { nome: extras[idx].nome || 'Premiação balanço', valor: r2(valor) };
+  else extras.push({ nome: 'Premiação balanço', valor: r2(valor) });
+  FP.dirty = true;
+  refreshExtras(empId, 'prov');
+  onFieldChange(empId);
+  const box = document.getElementById(`fp-bal-${empId}`);
+  if (box) box.outerHTML = buildBalancoBox(FP.employees.find(e => e.id === empId));
+  toast(valor ? `Premiação balanço ${brl(valor)} lançada — lembre de Salvar.` : 'Premiação balanço retirada.');
+}
+
 // O valor da falta é sempre manual — como a ajuda de custo, o cálculo não tem
 // como redescobri-lo, então volta por cima do calculado e sobrevive a todo
 // caminho que recria a entry: Gerar, férias, config. As datas seguem o
@@ -1457,6 +1556,13 @@ function defaultEntry(emp) {
   const dias  = faltasDaLoja(emp);
   entry.faltas      = dias.length ? faltasTexto(dias) : (ant.faltas || '');
   entry.faltasValor = valor;
+  // Premiação de balanço confirmada à mão sobrevive ao Gerar
+  const premBal = (ant.extras || []).find(x => RE_PREM_BALANCO.test(x.nome || '') && !x._prev && x.valor);
+  if (premBal && !(entry.extras || []).some(x => RE_PREM_BALANCO.test(x.nome || ''))) {
+    entry.extras    = [...(entry.extras || []), { nome: premBal.nome, valor: r2(premBal.valor) }];
+    entry.proventos = r2((entry.proventos || 0) + r2(premBal.valor));
+    entry.liquido   = r2((entry.proventos || 0) - (entry.totalDescontos || 0));
+  }
   if (valor) {
     entry.totalDescontos = r2((entry.totalDescontos || 0) + valor);
     entry.liquido        = r2((entry.proventos || 0) - entry.totalDescontos);
@@ -2012,6 +2118,7 @@ function buildEmpForm(emp, entry) {
       ${headBtns}
     </div>
     ${buildFeriasBox(emp, e)}
+    ${buildBalancoBox(emp)}
     <div class="fp-form-grid">
       <div class="fp-section">
         <div class="fp-section-title">Proventos</div>

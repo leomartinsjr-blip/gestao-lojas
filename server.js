@@ -11852,7 +11852,8 @@ app.get('/api/folha/:year/:month', requireAuth, async (req, res) => {
     const prevAjudaCusto = {};
     for (const boardData of Object.values(prevFolha)) {
       for (const [empId, entry] of Object.entries(boardData.entries || {})) {
-        const extras     = (entry.extras     || []).filter(x => x.nome && x.valor);
+        // Premiação de balanço é do mês do balanço — não se repete como sugestão
+        const extras     = (entry.extras     || []).filter(x => x.nome && x.valor && !/balan[cç]o/i.test(x.nome));
         const extrasDesc = (entry.extrasDesc || []).filter(x => x.nome && x.valor);
         if (extras.length || extrasDesc.length)
           prevExtras[empId] = { extras, extrasDesc };
@@ -11872,7 +11873,20 @@ app.get('/api/folha/:year/:month', requireAuth, async (req, res) => {
       supervisorMetaMap[emp.id]  = sBoards.reduce((s, b) => s + (lojaMetaMap[b]  || 0), 0);
     }
 
+    // Faturamento da loja no mês e no anterior — base da premiação de balanço
+    // (perda do balanço < 0,5% do faturamento). Soma todo vsales da loja no
+    // mês, inclusive de quem já saiu.
+    const fatLoja = (mkx, board) => Object.entries(vsalesAll)
+      .filter(([k]) => k.startsWith(`${mkx}-${board}-`))
+      .reduce((s, [, vs]) => s + Object.entries(vs.entries || {})
+        .filter(([d]) => d.startsWith(mkx))
+        .reduce((a, [, en]) => a + (en.value || 0), 0), 0);
+    const faturamentoLoja = {};
+    for (const board of boards)
+      faturamentoLoja[board] = { atual: fatLoja(mk, board), anterior: fatLoja(prevMk, board) };
+
     res.json({
+      faturamentoLoja,
       folha:             folhaDoMesComFaltas(db, year, month),
       employees,
       vsales,
