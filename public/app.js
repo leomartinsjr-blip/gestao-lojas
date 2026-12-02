@@ -2274,66 +2274,47 @@ function renderDashboard() {
     c.startDate <= todayStr && c.endDate >= todayStr &&
     (!userBoard || c.scope === 'rede' || c.stores.includes(userBoard))
   );
+  // Todas as campanhas ativas da loja num card só (as com prêmios primeiro),
+  // cada uma com o top 5 e, quando tem prêmios, quem está no ritmo de ganhar.
   let campDashCard = null;
   if (activeCampaigns.length > 0) {
-    const camp = activeCampaigns[0];
     const campFmt = d => d.split('-').reverse().join('/');
-    const curMonthPrefix = `${String(S.year)}-${String(S.month).padStart(2,'0')}`;
-    const singleMonth = camp.startDate.slice(0,7) === curMonthPrefix &&
-                        camp.endDate.slice(0,7)   === curMonthPrefix;
+    const medals  = ['🥇','🥈','🥉'];
+    const ordem   = activeCampaigns.slice().sort((a, b) =>
+      (b.premios?.ativo ? 1 : 0) - (a.premios?.ativo ? 1 : 0) || (b.createdAt || '').localeCompare(a.createdAt || ''));
 
-    const campPorLoja = isKpiLoja(camp.kpi);
-    const campBackend = isKpiBackend(camp.kpi);
-
-    function _buildCampCard(ranking) {
-      const top5     = ranking.slice(0, 5);
-      const maxVal   = top5.length ? Math.max(...top5.map(r => r.kpiValue), 0.001) : 0.001;
-      const medals   = ['🥇','🥈','🥉'];
-      const rowsHtml = top5.map((r, i) => {
+    const linhasRanking = (camp, ranking) => {
+      const porLoja = isKpiLoja(camp.kpi);
+      const top5    = ranking.slice(0, 5);
+      const maxVal  = top5.length ? Math.max(...top5.map(r => r.kpiValue), 0.001) : 0.001;
+      return top5.map((r, i) => {
         // KPI de loja: menor é melhor, então a barra cheia é o 1º colocado
-        const pct   = campPorLoja
+        const pct   = porLoja
           ? (r.kpiValue > 0 ? (top5[0].kpiValue / r.kpiValue) * 100 : 100)
           : (maxVal > 0 ? (r.kpiValue / maxVal * 100) : 0);
-        const board = campPorLoja ? r.board : r.emp.board;
+        const board = porLoja ? r.board : r.emp.board;
         const color = BOARDS[board]?.color || 'var(--muted)';
-        const name  = campPorLoja
-          ? (BOARDS[board]?.label || board)
-          : (r.emp.apelido || r.emp.name.split(' ')[0]);
+        const name  = porLoja ? (BOARDS[board]?.label || board) : (r.emp.apelido || r.emp.name.split(' ')[0]);
         return `<div class="camp-dash-row">
           <span class="camp-dash-pos">${i < 3 ? medals[i] : `#${i+1}`}</span>
           <span class="camp-dash-name">${name}</span>
           <div class="camp-dash-bar-wrap"><div class="camp-dash-bar" style="width:${Math.min(100, pct).toFixed(1)}%;background:${color}"></div></div>
           <span class="camp-dash-val">${formatKpiValue(camp.kpi, r.kpiValue)}</span>
         </div>`;
-      }).join('');
-      return `<div class="camp-dash-kpi-lbl">${KPI_LABELS[camp.kpi] || camp.kpi}</div>
-        ${rowsHtml || '<div style="color:var(--muted);font-size:.8rem;padding:.5rem 0">Sem dados no período</div>'}`;
-    }
+      }).join('') || '<div style="color:var(--muted);font-size:.8rem;padding:.3rem 0">Sem dados no período</div>';
+    };
 
-    // Ranking inicial: só S.vsales (rápido, sempre disponível).
-    // KPI de loja não vem de S.vsales — fica vazio e é buscado no backend abaixo.
-    const campEmps = campBackend ? [] : S.employees.filter(e =>
-      isVend(e) && !e.inativo && participaCamp(camp, e.board)
-    );
-    const quickRanking = campEmps.map(emp => {
-      const entries = (S.vsales[emp.id] || {}).entries || {};
-      let totalVendas = 0, totalPecas = 0, totalAtend = 0;
-      for (const [date, entry] of Object.entries(entries)) {
-        if (date >= camp.startDate && date <= camp.endDate) {
-          totalVendas += entry.value || 0;
-          totalPecas  += entry.pecas || 0;
-          totalAtend  += entry.atendimentos || 0;
-        }
-      }
-      let kpiValue = 0;
-      switch (camp.kpi) {
-        case 'vendas': kpiValue = totalVendas; break;
-        case 'pecas':  kpiValue = totalPecas;  break;
-        case 'atendimentos': kpiValue = totalAtend; break;
-        case 'pa': kpiValue = totalAtend > 0 ? totalPecas / totalAtend : 0; break;
-      }
-      return { emp, kpiValue };
-    }).sort((a, b) => b.kpiValue - a.kpiValue);
+    // Ranking rápido só com S.vsales (vendas, peças, atendimentos, PA); o resto vem de calcCampaignRanking
+    const rapido = camp => {
+      if (!['vendas', 'pecas', 'atendimentos', 'pa'].includes(camp.kpi)) return null;
+      return S.employees.filter(e => isVend(e) && !e.inativo && participaCamp(camp, e.board)).map(emp => {
+        let v = 0, p = 0, a = 0;
+        for (const [date, en] of Object.entries((S.vsales[emp.id] || {}).entries || {}))
+          if (date >= camp.startDate && date <= camp.endDate) { v += en.value || 0; p += en.pecas || 0; a += en.atendimentos || 0; }
+        const kpiValue = camp.kpi === 'vendas' ? v : camp.kpi === 'pecas' ? p : camp.kpi === 'atendimentos' ? a : (a > 0 ? p / a : 0);
+        return { emp, kpiValue };
+      }).sort((x, y) => y.kpiValue - x.kpiValue);
+    };
 
     campDashCard = document.createElement('div');
     campDashCard.className = 'main-card camp-dash-card';
@@ -2348,32 +2329,46 @@ function renderDashboard() {
             <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/>
             <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/>
           </svg>
-          ${camp.name}
+          ${ordem.length === 1 ? ordem[0].name : 'Campanhas'}
         </span>
-        <span class="main-card-sub">${campFmt(camp.startDate)} → ${campFmt(camp.endDate)}</span>
+        <span class="main-card-sub">${ordem.length === 1 ? `${campFmt(ordem[0].startDate)} → ${campFmt(ordem[0].endDate)}` : `${ordem.length} ativas`}</span>
       </div>
-      <div class="main-card-body" id="campDashBody">${campBackend
-        ? `<div class="camp-dash-kpi-lbl">${KPI_LABELS[camp.kpi] || camp.kpi}</div>
-           <div style="color:var(--muted);font-size:.8rem;padding:.5rem 0">Calculando…</div>`
-        : _buildCampCard(quickRanking)}</div>
-    `;
-    campDashCard.addEventListener('click', () => {
+      <div class="main-card-body">${ordem.map((camp, i) => `
+        <div class="camp-dash-sec" data-camp="${camp.id}">
+          ${ordem.length > 1 ? `<div class="camp-dash-sec-tit">${camp.name}${camp.premios?.ativo ? ' 🏆' : ''}</div>` : ''}
+          <div class="camp-dash-kpi-lbl">${KPI_LABELS[camp.kpi] || camp.kpi}</div>
+          <div class="camp-dash-rank">${rapido(camp) ? linhasRanking(camp, rapido(camp)) : '<div style="color:var(--muted);font-size:.8rem;padding:.3rem 0">Calculando…</div>'}</div>
+          ${camp.kpi === 'pct_meta' && camp.premios?.ativo ? '<div class="camp-dash-prem"></div>' : ''}
+        </div>`).join('')}
+      </div>`;
+
+    // Clique numa campanha abre o ranking completo dela
+    campDashCard.addEventListener('click', e => {
+      const sec  = e.target.closest('.camp-dash-sec');
+      const camp = (sec && ordem.find(c => String(c.id) === sec.dataset.camp)) || ordem[0];
       openCampanhasModal();
       setTimeout(() => renderCampaignRanking(camp), 60);
     });
 
-    // KPI de loja sempre busca; os demais só quando a campanha passa de 1 mês
-    if (campBackend || !singleMonth) {
-      calcCampaignRanking(camp).then(fullRanking => {
-        const bodyEl = campDashCard.querySelector('#campDashBody');
-        if (bodyEl) bodyEl.innerHTML = _buildCampCard(fullRanking);
-      }).catch(() => {
-        const bodyEl = campDashCard.querySelector('#campDashBody');
-        if (bodyEl && campBackend) {
-          bodyEl.innerHTML = `<div class="camp-dash-kpi-lbl">${KPI_LABELS[camp.kpi] || camp.kpi}</div>
-            <div style="color:var(--muted);font-size:.8rem;padding:.5rem 0">Não foi possível calcular</div>`;
-        }
-      });
+    for (const camp of ordem) {
+      const sec = campDashCard.querySelector(`.camp-dash-sec[data-camp="${camp.id}"]`);
+      const singleMonth = camp.startDate.slice(0, 7) === camp.endDate.slice(0, 7);
+      // Sem ranking rápido (% da meta, KPI de loja, CRM) ou campanha de mais de 1 mês: busca o completo
+      if (!rapido(camp) || !singleMonth) {
+        calcCampaignRanking(camp).then(r => { sec.querySelector('.camp-dash-rank').innerHTML = linhasRanking(camp, r); })
+          .catch(() => { sec.querySelector('.camp-dash-rank').innerHTML = '<div style="color:var(--muted);font-size:.8rem;padding:.3rem 0">Não foi possível calcular</div>'; });
+      }
+      // Prêmios: quem está no ritmo (mês em curso) ou ganhou (mês fechado)
+      const prem = sec.querySelector('.camp-dash-prem');
+      if (prem) apiFetch('GET', `/api/campaigns/${camp.id}/premios`).then(d => {
+        if (!d || d.erro || d.semPremios) return;
+        const lista = d.premios || [];
+        const tipo = { primeiro: '1º lugar', acima: 'meta', gerente: 'gerente', caixa: 'caixa' };
+        prem.innerHTML = `<div class="camp-dash-prem-tit">${d.fechado ? 'Ganharam' : 'No ritmo para ganhar'} · ${fmtBRL(d.total || 0)}</div>
+          <div class="camp-dash-prem-lst">${lista.length
+            ? lista.map(p => `${p.nome} <span style="color:var(--muted)">(${tipo[p.tipo] || p.tipo})</span>`).join(' · ')
+            : `<span style="color:var(--muted)">Ninguém ${d.fechado ? 'atingiu' : 'no ritmo de atingir'} ${d.config?.limiar || 100}% da meta ainda</span>`}</div>`;
+      }).catch(() => {});
     }
   }
 

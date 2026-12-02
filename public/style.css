@@ -2848,6 +2848,10 @@ td.wk-td.kpi-neg,  .ds-table td.kpi-neg,  .perf-proj-table td.kpi-neg  { backgro
 .camp-dash-card { cursor: pointer; transition: border-color .15s; }
 .camp-dash-card:hover { border-color: var(--accent); }
 .camp-dash-card .main-card-body { padding: .7rem .85rem .75rem; }
+.camp-dash-sec + .camp-dash-sec { margin-top: .8rem; padding-top: .75rem; border-top: 1px solid var(--border); }
+.camp-dash-sec-tit { font-size: .82rem; font-weight: 700; color: var(--text); margin-bottom: .3rem; }
+.camp-dash-prem { margin-top: .55rem; font-size: .76rem; line-height: 1.45; }
+.camp-dash-prem-tit { font-size: .68rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .07em; margin-bottom: .2rem; }
 .camp-dash-kpi-lbl { font-size: .68rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .07em; margin-bottom: .55rem; }
 .camp-dash-row { display: grid; grid-template-columns: 1.6rem 1fr 3.5rem 5rem; align-items: center; gap: .4rem; margin-bottom: .38rem; }
 .camp-dash-row:last-child { margin-bottom: 0; }
