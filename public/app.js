@@ -2336,7 +2336,7 @@ function renderDashboard() {
       <div class="main-card-body">${ordem.map((camp, i) => `
         <div class="camp-dash-sec" data-camp="${camp.id}">
           ${ordem.length > 1 ? `<div class="camp-dash-sec-tit">${camp.name}${camp.premios?.ativo ? ' 🏆' : ''}</div>` : ''}
-          <div class="camp-dash-kpi-lbl">${KPI_LABELS[camp.kpi] || camp.kpi}</div>
+          <div class="camp-dash-kpi-lbl">${KPI_LABELS[camp.kpi] || camp.kpi}${camp.kpi === 'pct_meta' && camp.endDate >= todayStr ? ' · projeção do mês' : ''}</div>
           <div class="camp-dash-rank">${rapido(camp) ? linhasRanking(camp, rapido(camp)) : '<div style="color:var(--muted);font-size:.8rem;padding:.3rem 0">Calculando…</div>'}</div>
           ${camp.kpi === 'pct_meta' && camp.premios?.ativo ? '<div class="camp-dash-prem"></div>' : ''}
         </div>`).join('')}
@@ -9639,9 +9639,25 @@ async function calcCampaignRankingCrm(campaign) {
   }));
 }
 
+// "% sobre Meta" num mês só: % projetado para o fim do mês (o mesmo da Pauta e
+// dos prêmios) enquanto o mês corre; com o mês fechado, o realizado.
+async function calcCampaignRankingPctMeta(campaign) {
+  const d = await apiFetch('GET', `/api/campaigns/${campaign.id}/pct-meta`);
+  if (!d || d.naoSeAplica) return null;
+  return (d.vendedores || []).map(v => ({
+    emp: (S.employees || []).find(e => e.id === v.id) || { id: v.id, name: v.nome || '—', board: v.board },
+    kpiValue: (d.fechado ? v.pct : v.pctProj) ?? v.pct ?? 0,
+    pctReal: v.pct ?? 0, projetado: !d.fechado,
+  })).sort((a, b) => b.kpiValue - a.kpiValue);
+}
+
 async function calcCampaignRanking(campaign) {
   if (isKpiLoja(campaign.kpi)) return calcCampaignRankingLojas(campaign);
   if (isKpiCrm(campaign.kpi))  return calcCampaignRankingCrm(campaign);
+  if (campaign.kpi === 'pct_meta') {
+    const r = await calcCampaignRankingPctMeta(campaign).catch(() => null);
+    if (r) return r;
+  }
 
   const emps = S.employees.filter(e =>
     isVend(e) &&
@@ -9839,7 +9855,9 @@ async function renderCampaignRanking(campaign) {
           : `${fmtBRL(r.vlrLiquido || 0)} de venda líquida`)
       : isKpiCrm(campaign.kpi)
         ? `${store} · ${r.contatados} de ${r.publico} clientes chamados`
-        : store;
+        : r.projetado
+          ? `${store} · projeção do mês · hoje ${formatKpiValue('pct_meta', r.pctReal)}`
+          : store;
     return `
       <div class="camp-rank-row">
         <div class="camp-rank-pos">${medal}</div>

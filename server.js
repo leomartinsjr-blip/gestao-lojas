@@ -15833,6 +15833,24 @@ app.get('/api/premiacao-mensal/:year/:month', requireEscritorioOrAdmin, async (r
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// % da meta de cada vendedor numa campanha de "% sobre Meta" de um mês só:
+// realizado e projetado para o fim do mês (o mesmo da Pauta e dos prêmios).
+// O ranking usa o projetado enquanto o mês corre, e o realizado depois.
+app.get('/api/campaigns/:id/pct-meta', requireAuth, async (req, res) => {
+  try {
+    const db = await readDB();
+    const camp = (db.campaigns || []).find(c => c.id === parseInt(req.params.id));
+    if (!camp) return res.status(404).json({ error: 'Campanha não encontrada' });
+    const board = req.session.user.board;
+    if (board && camp.scope !== 'rede' && !(camp.stores || []).includes(board))
+      return res.status(403).json({ error: 'Sem permissão' });
+    if (camp.kpi !== 'pct_meta' || camp.startDate.slice(0, 7) !== camp.endDate.slice(0, 7)) return res.json({ naoSeAplica: true });
+    const r = premiosDaCampanha(db, { ...camp, premios: { ...(camp.premios || {}), ativo: true } });
+    res.json({ fechado: r.fechado, vendedores: r.vendedores.map(v => ({ id: v.id, nome: v.nome, board: v.board,
+      meta: v.meta, venda: v.venda, pct: v.pct, pctProj: v.pctProj })) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 app.get('/api/campaigns/:id/premios', requireAuth, async (req, res) => {
   try {
     const db = await readDB();
