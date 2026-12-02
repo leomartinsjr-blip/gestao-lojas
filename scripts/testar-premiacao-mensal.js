@@ -27,10 +27,10 @@ const valorDe = (r, id, tipo) => r.premios.filter(p => p.empId === id && (!tipo 
 
 t('mês fechado: prêmios pelas regras de dezembro', () => {
   const r = P.calcular({ lojas, pessoas, fechado: true, config: {} });
-  assert.strictEqual(valorDe(r, 1, 'primeiro'), 1500);
+  assert.strictEqual(valorDe(r, 1, 'primeiro'), 1000);
   assert.strictEqual(valorDe(r, 1, 'acima'), 0, '1º lugar não acumula por padrão');
-  assert.strictEqual(valorDe(r, 2), 750);
-  assert.strictEqual(valorDe(r, 3, 'acima'), 750);
+  assert.strictEqual(valorDe(r, 2), 500);
+  assert.strictEqual(valorDe(r, 3, 'acima'), 500);
   assert.strictEqual(valorDe(r, 3, 'gerente'), 2000, 'gerente vendedor leva o de gerente da loja que bateu');
   assert.strictEqual(valorDe(r, 4), 0, '99,9% não bate');
   assert.strictEqual(valorDe(r, 5), 2000);
@@ -40,20 +40,20 @@ t('mês fechado: prêmios pelas regras de dezembro', () => {
   assert.strictEqual(valorDe(r, 9), 0, 'desligado antes do fim do mês');
   assert.strictEqual(valorDe(r, 10), 0, 'supervisor fica de fora');
   assert.deepStrictEqual(r.campeas.map(c => c.board), ['minas']);
-  assert.strictEqual(r.total, 1500 + 750 + 750 + 2000 + 2000 + 300);
+  assert.strictEqual(r.total, 1000 + 500 + 500 + 2000 + 2000 + 300);
   assert.ok(r.premios.every(p => p.status === 'ganho'));
 });
 
 t('acumula: 1º lugar também leva o prêmio de 100%', () => {
   const r = P.calcular({ lojas, pessoas, fechado: true, config: { acumula: true } });
-  assert.strictEqual(valorDe(r, 1), 2250);
+  assert.strictEqual(valorDe(r, 1), 1500);
 });
 
 t('mês em curso usa o projetado e marca "no ritmo"', () => {
   const ls = lojas.map(l => ({ ...l, pct: 40, pctProj: l.pctProj }));
   const ps = pessoas.map(p => ({ ...p, pct: 30 }));
   const r = P.calcular({ lojas: ls, pessoas: ps, fechado: false, config: {} });
-  assert.strictEqual(valorDe(r, 1, 'primeiro'), 1500);
+  assert.strictEqual(valorDe(r, 1, 'primeiro'), 1000);
   assert.ok(r.premios.every(p => p.status === 'no ritmo'));
 });
 
@@ -69,7 +69,7 @@ t('prêmios por colaborador (mês fechado = ganho)', () => {
   assert.strictEqual(de(1).length, 1);
   assert.strictEqual(de(1)[0].detalhe, '130% da meta, maior da rede');
   assert.ok(r.premios.every(p => p.status === 'ganho'));
-  assert.strictEqual(de(3).reduce((s, x) => s + x.valor, 0), 2750);
+  assert.strictEqual(de(3).reduce((s, x) => s + x.valor, 0), 2500);
 });
 
 t('config: valores e limiar editáveis', () => {

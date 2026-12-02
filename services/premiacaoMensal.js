@@ -1,11 +1,11 @@
 // Prêmios de campanha por % sobre a meta (modal Campanhas do gestão) — 01/12/2026.
 // Só calcula quem ganha; não lança nada na folha.
 //
-// Primeira campanha: dezembro/2026, com as regras de "Premiações DEZEMBRO 25":
+// Primeira campanha: dezembro/2026, com as regras de "Premiações DEZEMBRO 26":
 //   loja ≥ 100% da meta  → gerente R$ 2.000 · caixa R$ 300
-//   vendedores           → 1º lugar da rede em % sobre a meta individual (≥ 100%) R$ 1.500
-//                          todo vendedor ≥ 100% da meta individual R$ 750
-//                          (o 1º lugar não acumula os R$ 750, salvo com "acumula")
+//   vendedores           → 1º lugar da rede em % sobre a meta individual (≥ 100%) R$ 1.000
+//                          todo vendedor ≥ 100% da meta individual R$ 500
+//                          (o 1º lugar não acumula os R$ 500, salvo com "acumula")
 //   loja com maior %     → confraternização até R$ 1.000 (fica fora da folha)
 // Tudo é sempre % sobre a meta, nunca valor vendido. Valores e limiar ficam na
 // campanha (campaign.premios) e são editáveis no formulário da campanha.
@@ -20,7 +20,7 @@
 // mês fechado: o % realizado, e só aí o prêmio vira "ganho".
 
 const PADRAO = Object.freeze({
-  limiar: 100, gerente: 2000, caixa: 300, primeiro: 1500, acima: 750,
+  limiar: 100, gerente: 2000, caixa: 300, primeiro: 1000, acima: 500,
   acumula: false, confraternizacao: 1000,
 });
 
