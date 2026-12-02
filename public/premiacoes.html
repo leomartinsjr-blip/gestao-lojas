@@ -144,7 +144,7 @@ function render() {
   const labelLoja = b => D.lojas.find(l => l.board === b)?.label || b;
   const paraFolha = [...D.premios].sort((a, b) => labelLoja(a.board).localeCompare(labelLoja(b.board)) || a.nome.localeCompare(b.nome));
   const kpiPrim = prim.length
-    ? esc(prim[0].detalhe.replace(/, maior venda da rede$/, '')) + ' · ' + brl0(c.primeiro)
+    ? `${prim.length} loja(s) · ${brl0(c.primeiro)} cada`
     : 'ninguém acima de ' + pct(c.limiar) + ' da meta';
   const kpiConfra = camp ? `${pct(camp.ref)} da meta · até ${brl0(c.confraternizacao)}` : 'nenhuma loja acima da meta';
 
@@ -184,7 +184,7 @@ function render() {
   <div class="pm-aviso">${aviso}</div>
   <section class="pm-card"><div class="pm-card-body pm-kpis">
     <div class="pm-kpi"><div class="lbl">Total ${ganho ? 'a pagar' : 'se fechar assim'}</div><div class="pm-big">${brl0(D.total)}</div><div class="det">${D.premios.length} prêmio(s)${c.confraternizacao > 0 ? ' · fora a confraternização' : ''}</div></div>
-    <div class="pm-kpi"><div class="lbl">1º lugar · maior venda</div><div class="pm-big">${prim.length ? esc(prim.map(p => p.nome).join(' / ')) : '—'}</div><div class="det">${kpiPrim}</div></div>
+    <div class="pm-kpi"><div class="lbl">1º lugar de cada loja · maior venda</div><div class="pm-big">${prim.length ? esc(prim.map(p => p.nome).join(' / ')) : '—'}</div><div class="det">${kpiPrim}</div></div>
     <div class="pm-kpi"><div class="lbl">Vendedores ≥ ${pct(c.limiar)}</div><div class="pm-big">${D.vendedores.filter(v => v.elegivel && v.bateu).length}</div><div class="det">${brl0(soma(porTipo('acima')))} em prêmios de ${brl0(c.acima)}</div></div>
     <div class="pm-kpi"><div class="lbl">Lojas ≥ ${pct(c.limiar)}</div><div class="pm-big">${D.lojas.filter(l => l.bateu).length} de ${D.lojas.length}</div><div class="det">${brl0(soma(porTipo('gerente')) + soma(porTipo('caixa')))} para gerentes e caixas</div></div>
     ${c.confraternizacao > 0 ? '' : '<!--'}<div class="pm-kpi"><div class="lbl">Confraternização</div><div class="pm-big">${camp ? esc(D.campeas.map(x => x.label).join(' / ')) : '—'}</div><div class="det">${kpiConfra}</div></div>${c.confraternizacao > 0 ? '' : '-->'}
@@ -204,7 +204,7 @@ function render() {
     </table></div></div>
   </section>
   <section class="pm-card">
-    <div class="pm-card-hdr"><h2>Vendedores · ranking da rede</h2><span class="sub">ordem pelo % sobre a meta individual · o 1º lugar é a maior venda entre quem passou de ${pct(c.limiar)}</span></div>
+    <div class="pm-card-hdr"><h2>Vendedores · ranking da rede</h2><span class="sub">ordem pelo % sobre a meta individual · o 1º lugar de cada loja é a maior venda da loja entre quem passou de ${pct(c.limiar)}</span></div>
     <div class="pm-card-body"><div class="pm-tbl-wrap"><table class="pm-tbl">
       <thead><tr><th>#</th><th>Vendedor</th><th>Loja</th><th class="n">Meta</th><th class="n">Vendido</th><th class="n">% atual</th><th class="n">% projetado</th><th>Prêmio</th><th class="n">Valor</th></tr></thead>
       <tbody>${linhasVend}</tbody>
@@ -221,7 +221,7 @@ function render() {
     <div class="pm-card-hdr"><h2>Regras</h2><span class="sub">${esc(D.campanha.nome)} · ${dataBR(D.campanha.inicio)} a ${dataBR(D.campanha.fim)}</span></div>
     <div class="pm-card-body" style="font-size:.85rem;line-height:1.7">
       <b>Loja acima de ${pct(c.limiar)} da meta:</b> gerente ${brl0(c.gerente)} · caixa ${brl0(c.caixa)}<br>
-      <b>1º lugar em vendas</b> (maior valor vendido, com meta individual acima de ${pct(c.limiar)}): ${brl0(c.primeiro)}${c.acumula ? ' + o prêmio de meta individual' : ' (leva só esse)'}<br>
+      <b>1º lugar em vendas de cada loja</b> (maior valor vendido da loja, com meta individual acima de ${pct(c.limiar)}): ${brl0(c.primeiro)}${c.acumula ? ' + o prêmio de meta individual' : ' (leva só esse)'}<br>
       <b>Vendedor acima de ${pct(c.limiar)} da meta individual:</b> ${brl0(c.acima)}<br>
       ${c.confraternizacao > 0 ? `<b>Loja com maior % sobre a meta:</b> confraternização até ${brl0(c.confraternizacao)} (fora da folha)<br>` : ''}
       <span class="pm-dim">As premiações habituais e mensais continuam.</span>

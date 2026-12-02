@@ -30,7 +30,8 @@ t('mês fechado: prêmios pelas regras de dezembro', () => {
   assert.strictEqual(valorDe(r, 1, 'primeiro'), 1000);
   assert.strictEqual(valorDe(r, 1, 'acima'), 0, '1º lugar não acumula por padrão');
   assert.strictEqual(valorDe(r, 2), 500);
-  assert.strictEqual(valorDe(r, 3, 'acima'), 500);
+  assert.strictEqual(valorDe(r, 3, 'primeiro'), 1000, '1º lugar da Contagem (o 1º lugar é por loja)');
+  assert.strictEqual(valorDe(r, 3, 'acima'), 0, '1º lugar leva só o dele');
   assert.strictEqual(valorDe(r, 3, 'gerente'), 2000, 'gerente vendedor leva o de gerente da loja que bateu');
   assert.strictEqual(valorDe(r, 4), 0, '99,9% não bate');
   assert.strictEqual(valorDe(r, 5), 2000);
@@ -42,11 +43,11 @@ t('mês fechado: prêmios pelas regras de dezembro', () => {
   assert.deepStrictEqual(r.campeas, [], 'confraternização cancelada: padrão R$ 0');
   const rc = P.calcular({ lojas, pessoas, fechado: true, config: { confraternizacao: 1000 } });
   assert.deepStrictEqual(rc.campeas.map(c => c.board), ['minas'], 'com valor, a loja de maior % leva');
-  assert.strictEqual(r.total, 1000 + 500 + 500 + 2000 + 2000 + 300);
+  assert.strictEqual(r.total, 1000 + 500 + 1000 + 2000 + 2000 + 300);
   assert.ok(r.premios.every(p => p.status === 'ganho'));
 });
 
-t('1º lugar é o maior valor vendido entre quem passou da meta, não o maior %', () => {
+t('1º lugar de cada loja é o maior valor vendido entre quem passou da meta, não o maior %', () => {
   // P2 tem só 101% da meta, mas a meta dele é maior: vendeu R$ 25.250 contra R$ 13.000 do P1 (130%)
   const ps = pessoas.map(p => p.id === 2 ? { ...p, meta: 25000, venda: 25250 } : p);
   const r = P.calcular({ lojas, pessoas: ps, fechado: true, config: {} });
@@ -81,9 +82,9 @@ t('prêmios por colaborador (mês fechado = ganho)', () => {
   const r = P.calcular({ lojas, pessoas, fechado: true, config: {} });
   const de = id => r.premios.filter(p => p.empId === id);
   assert.strictEqual(de(1).length, 1);
-  assert.strictEqual(de(1)[0].detalhe, 'R$ 13.000 vendidos (130% da meta), maior venda da rede');
+  assert.strictEqual(de(1)[0].detalhe, 'R$ 13.000 vendidos (130% da meta), maior venda da loja');
   assert.ok(r.premios.every(p => p.status === 'ganho'));
-  assert.strictEqual(de(3).reduce((s, x) => s + x.valor, 0), 2500);
+  assert.strictEqual(de(3).reduce((s, x) => s + x.valor, 0), 3000);
 });
 
 t('config: valores e limiar editáveis', () => {

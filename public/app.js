@@ -9873,7 +9873,7 @@ async function renderCampaignPremios(campaign, el) {
   catch (e) { el.innerHTML = `<div class="camp-empty">Erro ao calcular os prêmios: ${e.message}</div>`; return; }
   if (d.erro) { el.innerHTML = `<div class="camp-empty">${d.erro}</div>`; return; }
   if (d.semPremios) { el.innerHTML = ''; return; }
-  const nomeTipo = { primeiro: '1º lugar da rede', acima: 'Bateu a meta', gerente: 'Gerente · loja bateu', caixa: 'Caixa · loja bateu' };
+  const nomeTipo = { primeiro: '1º lugar em vendas da loja', acima: 'Bateu a meta', gerente: 'Gerente · loja bateu', caixa: 'Caixa · loja bateu' };
   const ordem = { primeiro: 0, gerente: 1, caixa: 2, acima: 3 };
   const lista = [...(d.premios || [])].sort((a, b) => (ordem[a.tipo] ?? 9) - (ordem[b.tipo] ?? 9) || b.valor - a.valor);
   const situ = d.fechado ? 'Ganhadores' : 'No ritmo para ganhar (pela projeção do mês)';
@@ -9965,7 +9965,7 @@ function renderCampaignForm(campaign) {
             <div class="camp-form-field"><label>Bate a meta com (%)</label><input type="number" id="campPremLimiar" class="camp-input" min="1" step="1" value="${pr.limiar}"></div>
             <div class="camp-form-field"><label>Gerente · loja bateu (R$)</label><input type="number" id="campPremGerente" class="camp-input" min="0" step="50" value="${pr.gerente}"></div>
             <div class="camp-form-field"><label>Caixa · loja bateu (R$)</label><input type="number" id="campPremCaixa" class="camp-input" min="0" step="50" value="${pr.caixa}"></div>
-            <div class="camp-form-field"><label>1º lugar em % da meta (R$)</label><input type="number" id="campPremPrimeiro" class="camp-input" min="0" step="50" value="${pr.primeiro}"></div>
+            <div class="camp-form-field"><label>1º lugar em vendas da loja (R$)</label><input type="number" id="campPremPrimeiro" class="camp-input" min="0" step="50" value="${pr.primeiro}"></div>
             <div class="camp-form-field"><label>Vendedor que bateu (R$)</label><input type="number" id="campPremAcima" class="camp-input" min="0" step="50" value="${pr.acima}"></div>
             <div class="camp-form-field"><label>Confraternização · loja campeã (R$)</label><input type="number" id="campPremConfra" class="camp-input" min="0" step="50" value="${pr.confraternizacao}"></div>
             <label class="camp-store-check camp-field-wide"><input type="checkbox" id="campPremAcumula" ${pr.acumula ? 'checked' : ''}> O 1º lugar também leva o prêmio de quem bateu a meta</label>

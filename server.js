@@ -15789,11 +15789,12 @@ function premiosDaCampanha(db, camp) {
 // cadastrada, usa as regras de "Premiações DEZEMBRO 26" (01/12 a 31/12).
 const PREMIOS_DEZ_2026 = { id: 0, name: 'Premiações Dezembro 26', kpi: 'pct_meta', scope: 'rede', stores: [],
   startDate: '2026-12-01', endDate: '2026-12-31', premios: { ativo: true, ...premiacaoMensal.PADRAO } };
-function campanhaDePremiosDoMes(db, mk) {
-  const c = (db.campaigns || []).filter(x => x.kpi === 'pct_meta' && x.premios?.ativo && x.startDate.slice(0, 7) === mk)
-    .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))[0];
-  if (c) return { camp: c, origem: 'campanha' };
-  if (mk === '2026-12') return { camp: PREMIOS_DEZ_2026, origem: 'padrao' };
+// Todas as campanhas com prêmios do mês (uma por loja, em dez/2026)
+function campanhasDePremiosDoMes(db, mk) {
+  const cs = (db.campaigns || []).filter(x => x.kpi === 'pct_meta' && x.premios?.ativo && x.startDate.slice(0, 7) === mk)
+    .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
+  if (cs.length) return { camps: cs, origem: 'campanha' };
+  if (mk === '2026-12') return { camps: [PREMIOS_DEZ_2026], origem: 'padrao' };
   return null;
 }
 
@@ -15805,13 +15806,30 @@ app.get('/api/premiacao-mensal/:year/:month', requireEscritorioOrAdmin, async (r
     const y = parseInt(req.params.year), m = parseInt(req.params.month);
     if (!(y > 2000) || !(m >= 1 && m <= 12)) return res.status(400).json({ error: 'Mês inválido' });
     const db = await readDB();
-    const achou = campanhaDePremiosDoMes(db, monthKey(y, m));
+    const achou = campanhasDePremiosDoMes(db, monthKey(y, m));
     if (!achou) return res.json({ semCampanha: true, mes: monthKey(y, m) });
-    const r = premiosDaCampanha(db, achou.camp);
-    if (r?.erro) return res.json({ semCampanha: true, erro: r.erro, mes: monthKey(y, m) });
-    const c = achou.camp;
-    res.json({ ...r, origem: achou.origem, ativa: true,
-      campanha: { id: c.id, nome: c.name, inicio: c.startDate, fim: c.endDate, scope: c.scope } });
+    // Junta o resultado de cada campanha (loja que aparece em mais de uma conta uma vez só)
+    const junto = { lojas: [], vendedores: [], equipeLoja: [], premios: [], campeas: [], total: 0, fechado: false, config: null };
+    const vistas = new Set();
+    for (const c of achou.camps) {
+      const r = premiosDaCampanha(db, c);
+      if (!r || r.erro) continue;
+      junto.fechado = r.fechado; junto.config = junto.config || r.config;
+      const novas = new Set(r.lojas.map(l => l.board).filter(b => !vistas.has(b)));
+      const daqui = x => novas.has(x.board);
+      junto.lojas.push(...r.lojas.filter(daqui)); junto.vendedores.push(...r.vendedores.filter(daqui));
+      junto.equipeLoja.push(...r.equipeLoja.filter(daqui)); junto.premios.push(...r.premios.filter(daqui));
+      junto.campeas.push(...r.campeas.filter(daqui));
+      novas.forEach(b => vistas.add(b));
+    }
+    if (!junto.config) return res.json({ semCampanha: true, erro: 'As campanhas do mês precisam começar e terminar no mesmo mês.', mes: monthKey(y, m) });
+    junto.lojas.sort((a, b) => (b.ref ?? -1) - (a.ref ?? -1));
+    junto.vendedores.sort((a, b) => (b.ref ?? -1) - (a.ref ?? -1));
+    junto.total = Math.round(junto.premios.reduce((s, x) => s + x.valor, 0) * 100) / 100;
+    const cs = achou.camps;
+    res.json({ ...junto, origem: achou.origem, ativa: true,
+      campanha: { nome: cs.length === 1 ? cs[0].name : `${cs.length} campanhas (uma por loja)`,
+        inicio: cs.map(c => c.startDate).sort()[0], fim: cs.map(c => c.endDate).sort().pop() } });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
