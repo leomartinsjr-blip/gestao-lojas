@@ -3514,10 +3514,18 @@ app.get('/api/campaigns/:id/ranking-crm', requireAuth, async (req, res) => {
     const hoje = todayBRT();
     if (!lojas.length || camp.startDate > hoje) return res.json({ kpi: camp.kpi, ranking: [] });
 
-    const d = await crmDashboard(lojas, camp.startDate, camp.endDate < hoje ? camp.endDate : hoje);
+    const fimApur = camp.endDate < hoje ? camp.endDate : hoje;
+    const d = await crmDashboard(lojas, camp.startDate, fimApur);
     const emps = Object.fromEntries((db.employees || []).map(e => [e.id, e]));
+    // O CRM ainda guarda a carteira de quem saiu da loja (desligado, transferido
+    // ou que deixou de ser vendedor): só entra quem é vendedor dessa loja no
+    // período da campanha, pelo cadastro do gestão.
+    const vendedorDaLoja = v => {
+      const e = emps[v.empId];
+      return e && !e.inativo && e.isVendedor !== false && naLojaNoPeriodo(e, v.board, camp.startDate, fimApur);
+    };
     const ranking = (d.vendedores || [])
-      .filter(v => v.empId != null && lojas.includes(v.board) && (v.publico || 0) > 0)
+      .filter(v => v.empId != null && lojas.includes(v.board) && (v.publico || 0) > 0 && vendedorDaLoja(v))
       .map(v => ({
         empId:      v.empId,
         board:      v.board,
