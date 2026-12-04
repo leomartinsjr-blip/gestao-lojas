@@ -1485,6 +1485,9 @@ function balancoDaLoja(board = FP.board) {
 }
 
 function buildBalancoBox(emp) {
+  // A premiação do balanço é do gerente: o bloco só aparece no card dele.
+  const _tipoBal = FP.folha[FP.board]?.entries?.[emp.id]?.tipo || cargoTipo(emp.cargo);
+  if (_tipoBal !== 'gerente' && _tipoBal !== 'gvend') return '';
   const s = balancoDaLoja();
   if (!s) return '';
   const { bal } = s;
