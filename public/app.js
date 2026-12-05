@@ -1179,6 +1179,10 @@ function _avisoPedidosSite(strip) {
   if (!p) return;
   const aPostar = (p.pedidos || []).filter(x => x.etapa === 'postar' && x.etiqueta);
   const abrir = () => window.open('/nexo?ir=pedidos', '_blank');
+  // Vendido sem peça em loja nenhuma: procurar a peça ou falar com o cliente antes de despachar
+  if ((p.semPeca || []).length) _avisoPilula(strip, { icone: '⚠️', rotulo: 'Pedido do site sem peça', n: p.semPeca.length, atraso: true,
+    detalhe: p.semPeca.map(x => `Pedido ${x.numero}: ${x.itens.map(i => `${i.qtd} × ${i.nome || i.cod}${i.sku ? ` (${i.sku})` : ''}`).join(', ')}`).join(' · ')
+      + ' — nenhuma loja tinha a peça quando o pedido entrou. Procure a peça nas lojas ou fale com o cliente.', acao: abrir });
   if (p.aFaturar) _avisoPilula(strip, { icone: '🧾', rotulo: 'Pedidos do site a faturar', n: p.aFaturar, atraso: true,
     detalhe: (p.pedidos || []).filter(x => x.etapa === 'transferir').map(x => `Pedido ${x.numero}`).join(' · '), acao: abrir });
   if (p.semEtiqueta) _avisoPilula(strip, { icone: '🏷', rotulo: 'Pedidos do site sem etiqueta', n: p.semEtiqueta,
