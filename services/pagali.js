@@ -38,10 +38,12 @@ function cabecalhos() {
 let cabecalhoBom = null;
 
 // Mês "AAAA-MM" → início e fim em horário de Brasília
+// (a API quer UTC com "Z": 00:00 de Brasília = 03:00Z; com "-03:00" deu erro 500)
 function periodo(mes) {
   const [a, m] = mes.split('-').map(Number);
-  const fim = new Date(Date.UTC(a, m, 0)).getUTCDate();
-  return { de: `${mes}-01T00:00:00.000-03:00`, ate: `${mes}-${String(fim).padStart(2, '0')}T23:59:59.999-03:00` };
+  const de = new Date(Date.UTC(a, m - 1, 1, 3, 0, 0, 0));
+  const ate = new Date(Date.UTC(a, m, 1, 3, 0, 0, 0) - 1);
+  return { de: de.toISOString(), ate: ate.toISOString() };
 }
 
 async function chamar(caminho, params) {
