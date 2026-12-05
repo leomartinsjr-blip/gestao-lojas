@@ -62,7 +62,8 @@ function somarSangria(caixaMes) {
 }
 
 // conferencia: porLoja do Dashboard · caixa: db.caixa · faturas: { b, f, vp, va }
-function montar({ mes, conferencia = [], caixa = {}, faturas = [], manual = {}, escolhidos = {} }) {
+// taxaAuto: { loja: valor } lido de fora (SITE: Pagali); o digitado à mão vence
+function montar({ mes, conferencia = [], caixa = {}, faturas = [], manual = {}, escolhidos = {}, taxaAuto = {} }) {
   const linhaDe = nome => {
     const e = escolhidos[normForn(nome)];
     return e ? { juros: 'juros', emprestimo: 'emprestimos' }[e] || null : linhaFinanceira(nome);
@@ -102,7 +103,7 @@ function montar({ mes, conferencia = [], caixa = {}, faturas = [], manual = {}, 
     const temConf = c && !SEM_CONFERENCIA.has(b);
     const receita = temConf ? r2(c.vlrLiquido || 0) : m.vendas?.receita ?? null;
     const cmv = temConf ? r2(c.vlrCusto || 0) : m.vendas?.cmv ?? null;
-    const taxa = TAXA_MANUAL.has(b) ? m.taxa ?? null : temConf ? r2(c.vlrTaxa || 0) : null;
+    const taxa = TAXA_MANUAL.has(b) ? m.taxa ?? taxaAuto[b] ?? null : temConf ? r2(c.vlrTaxa || 0) : null;
     const caixinha = SEM_CAIXINHA.has(b) ? 0 : somarSangria(caixa[`${mes}-${b}`]);
     // A Lez não tem faturas no Microvix: juros e dívida vêm do relatório dela
     const semFaturas = SEM_CONFERENCIA.has(b);
@@ -122,7 +123,10 @@ function montar({ mes, conferencia = [], caixa = {}, faturas = [], manual = {}, 
       for (const [nome, valor] of semLinha)
         manuais.push({ loja: b, id: 'classificar', rotulo: `Fornecedor sem linha: ${nome} (${valor})`, tipo: 'aviso', feito: false });
     }
-    if (TAXA_MANUAL.has(b)) item(b, 'taxa', 'Taxa de cartão (total do mês)', 'numero', m.taxa);
+    if (TAXA_MANUAL.has(b)) {
+      if (m.taxa == null && taxaAuto[b] != null) manuais.push({ loja: b, id: 'taxa', rotulo: 'Taxa de cartão (Pagali, automática — digite para trocar)', tipo: 'numero', valor: taxaAuto[b], feito: true, auto: true });
+      else item(b, 'taxa', 'Taxa de cartão (total do mês)', 'numero', m.taxa);
+    }
     if (b === 'lez') item(b, 'subsidio', 'Subsídio recebido no mês (0 se não teve)', 'numero', m.subsidio);
   }
   const pendencias = manuais.filter(i => !i.feito);
@@ -469,6 +473,21 @@ function register(app, { getDb, readDB, readContasPagar, requireAuth, souDono, c
     return melhor || null;
   }
 
+  // Taxa da Pagali (SITE) pelas vendas do mês. Mês fechado fica guardado em
+  // manual.site.taxaPagali e não volta a consultar; o mês corrente consulta sempre.
+  // A Pagali começou em 30/10/2026: antes disso fica o digitado (Pagar.me).
+  async function taxaPagaliDoMes(mes, manual, hoje, recalcular) {
+    if (mes < '2026-11') return null;
+    const guardado = manual.site?.taxaPagali ?? null;
+    if (guardado != null && ehMesFechado(mes, hoje) && !recalcular) return guardado;
+    try {
+      const r = await require('./pagali').taxasDoMes(mes);
+      if (!r) return guardado;
+      if (ehMesFechado(mes, hoje) && r.total !== guardado) await gravarManual(mes, 'site', { taxaPagali: r.total, taxaPagaliDetalhe: r });
+      return r.total;
+    } catch (e) { console.warn('[dreResultados] Pagali:', e.message); return guardado; }
+  }
+
   async function dadosDoMes(mes, recalcular) {
       const hoje = hojeBRT();
       const [foto, faturas, db, manual, hist, config, extratos, perdas] = await Promise.all([
@@ -482,8 +501,9 @@ function register(app, { getDb, readDB, readContasPagar, requireAuth, souDono, c
         perdasDeBalanco(mes).catch(e => { console.warn('[dreResultados] perdas de balanço:', e.message); return {}; }),
       ]);
       const escolhidos = C.escolhidosDe(config);
-      const googleAds = await googleAdsDoMes(mes, manual, hoje);
-      const parcial = montar({ mes, conferencia: foto.lojas, caixa: db.caixa || {}, faturas, manual, escolhidos });
+      const [googleAds, taxaPagali] = await Promise.all([googleAdsDoMes(mes, manual, hoje), taxaPagaliDoMes(mes, manual, hoje, recalcular)]);
+      const parcial = montar({ mes, conferencia: foto.lojas, caixa: db.caixa || {}, faturas, manual, escolhidos,
+        taxaAuto: taxaPagali != null ? { site: taxaPagali } : {} });
       const dre = montarCompleta(parcial, { mes, manual, faturas, apuracoes: hist.apuracoes,
         embalagem: { pago: hist.pago, venda: vendaDe12Meses(mes, hist.faturamentoExtra) }, folhaMes: folhaDoMes(db, mes),
         employees: db.employees || [], freteTommy: foto.freteTommy, faturamentoExtra: hist.faturamentoExtra, config, googleAds, extratos, perdas });
@@ -754,6 +774,15 @@ function register(app, { getDb, readDB, readContasPagar, requireAuth, souDono, c
   });
 
   // Antes de outubro/2026 o módulo não calcula: mostra o que as planilhas têm
+  // Conferência da Pagali (só leitura): taxa, antecipação e bruto do mês por forma de pagamento
+  app.get('/api/dre-resultados/pagali', requireAuth, soDono, async (req, res) => {
+    const pg = require('./pagali');
+    if (!pg.configurado()) return res.json({ configurado: false });
+    const mes = /^\d{4}-\d{2}$/.test(req.query.mes || '') ? req.query.mes : hojeBRT().slice(0, 7);
+    try { res.json({ configurado: true, ...(await pg.taxasDoMes(mes)) }); }
+    catch (e) { res.status(502).json({ configurado: true, error: e.message }); }
+  });
+
   app.get('/api/dre-resultados/historico', requireAuth, soDono, (req, res) => {
     const ano = String(req.query.ano || '');
     const meses = {};
