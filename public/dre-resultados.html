@@ -130,6 +130,8 @@
     <div id="vCad" hidden>
       <div class="painel"><h2>Custos do Escritório</h2><table id="tabCustos"></table>
         <div class="item"><button id="novoCusto">Adicionar custo</button></div></div>
+      <div class="painel"><h2>Divisão do mês <span id="divMes" style="font-weight:400"></span></h2><table id="tabDivisao"></table>
+        <p class="nota">Valor de cada custo no mês escolhido e quanto vai para cada loja, pelo cadastro salvo. Depois de mudar a divisão acima, clique em Salvar para atualizar.</p></div>
       <div class="painel"><h2>Sócios: pró-labore por mês</h2><table id="tabSocios"></table>
         <div class="item"><button id="novoSocio">Adicionar sócio</button><span id="sociosTotal"></span></div>
         <h2>Estação (à parte): sócios e retiradas por mês</h2><table id="tabSociosEst"></table>
@@ -279,6 +281,7 @@ function linhasProLabore(d, colunas, somaLojas, extras = []) {
 
 function desenhar(d) {
   ultimo = d;
+  if (!$('vCad').hidden) desenharDivisao();
   const nome = b => d.labels[b] || b;
   const fechada = b => !!d.fechamentos?.[b];
   const todas = d.ordem.every(fechada);
@@ -640,7 +643,31 @@ async function carregarBal() {
 let cad = null;
 const ROT_PCT = { proLabore: 'Pró-labore do grupo (R$ por mês)', encargos: 'Encargos sobre folha (%)', aluguelPct: 'Aluguel percentual (%)', icmsSite: 'ICMS do Site (%)', icmsLez: 'ICMS da Lez (%)', embalagemLez: 'Embalagens da Lez (%)' };
 let forn = null;
+// Divisão do mês: cada custo do escritório (valor ÷ lojas) e o total por loja, da DRE carregada
+function desenharDivisao() {
+  const el = $('tabDivisao');
+  if (!el) return;
+  const d = ultimo;
+  if (!d || !d.detalhe) { el.innerHTML = '<tbody><tr><td>Abra a DRE do mês para ver a divisão.</td></tr></tbody>'; return; }
+  $('divMes').textContent = '· ' + rotuloMes();
+  const itens = d.detalhe.escritorio || [];
+  const lojas = (d.ordem || Object.keys(d.lojas)).filter(b => itens.some(i => i.lojas[b]) || d.lojas[b]?.escritorio);
+  const nome = b => d.labels?.[b] || b;
+  const cel = v => v ? num(v) : '–';
+  const totalLoja = b => itens.reduce((s, i) => s + (i.lojas[b] || 0), 0);
+  const linhas = itens.map(i => {
+    const m = i.nome.match(/^(.*): ([\d.,]+) ÷ (\d+)$/);
+    const custo = m ? m[1] : i.nome, valor = m ? m[2] : num(Object.values(i.lojas).reduce((s, v) => s + v, 0));
+    return `<tr><td style="text-align:left">${custo}</td><td>${valor}</td><td>${m ? m[3] : ''}</td>${lojas.map(b => `<td>${cel(i.lojas[b])}</td>`).join('')}</tr>`;
+  }).join('');
+  const geral = itens.reduce((s, i) => s + Object.values(i.lojas).reduce((a, v) => a + v, 0), 0);
+  el.innerHTML = `<thead><tr><th style="text-align:left">Custo</th><th>Valor no mês</th><th>Divide por</th>${lojas.map(b => `<th>${nome(b)}</th>`).join('')}</tr></thead>
+    <tbody>${linhas || `<tr><td colspan="${3 + lojas.length}">Nenhum custo do escritório neste mês.</td></tr>`}</tbody>
+    <tfoot><tr><th style="text-align:left">Total por loja</th><th>${num(geral)}</th><th></th>${lojas.map(b => `<th>${num(totalLoja(b))}</th>`).join('')}</tr></tfoot>`;
+}
+
 async function carregarCad() {
+  desenharDivisao();
   cad = await (await fetch('/api/dre-resultados/cadastros')).json(); desenharCad();
   forn = await (await fetch('/api/dre-resultados/fornecedores?ano=' + $('mes').value.slice(0, 4))).json(); desenharForn();
 }
