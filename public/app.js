@@ -2379,9 +2379,13 @@ function renderDashboard() {
         if (!d || d.erro || d.semPremios) return;
         const lista = d.premios || [];
         const tipo = { primeiro: '1º lugar', acima: 'meta', gerente: 'gerente', caixa: 'caixa' };
-        prem.innerHTML = `${linhaLojaPremio(d)}<div class="camp-dash-prem-tit">${d.fechado ? 'Ganharam' : 'No ritmo para ganhar'} · ${fmtBRL(d.total || 0)}</div>
+        // O total somado (todos os prêmios da loja) confundia o gerente, que achava que
+        // ia ganhar tudo (05/12/2026): na loja, cada nome mostra só o próprio valor; o
+        // total fica para adm e escritório.
+        const veTotal = !S.user?.board || S.user.board === 'escritorio';
+        prem.innerHTML = `${linhaLojaPremio(d)}<div class="camp-dash-prem-tit">${d.fechado ? 'Ganharam' : 'No ritmo para ganhar'}${veTotal ? ` · total ${fmtBRL(d.total || 0)}` : ''}</div>
           <div class="camp-dash-prem-lst">${lista.length
-            ? lista.map(p => `${p.nome} <span style="color:var(--muted)">(${tipo[p.tipo] || p.tipo})</span>`).join(' · ')
+            ? lista.map(p => `${p.nome} <span style="color:var(--muted)">(${tipo[p.tipo] || p.tipo}${p.valor ? ' ' + fmtBRL(p.valor) : ''})</span>`).join(' · ')
             : `<span style="color:var(--muted)">Ninguém ${d.fechado ? 'atingiu' : 'no ritmo de atingir'} ${d.config?.limiar || 100}% da meta ainda</span>`}</div>`;
       }).catch(() => {});
     }
@@ -9935,7 +9939,7 @@ async function renderCampaignPremios(campaign, el) {
     + (d.campeas || []).map(l => linha(l.label, l.board, 'confra', `${String(Math.round(l.ref * 10) / 10).replace('.', ',')}% da meta, maior da rede`, l.valor)).join('');
   el.innerHTML = `
     ${linhaLojaPremio(d)}
-    <div class="camp-premios-hdr"><strong>Prêmios</strong> · ${situ}${lista.length ? ` · ${fmtBRL(d.total)} em prêmios${d.campeas?.length ? ' + confraternização' : ''}` : ''}</div>
+    <div class="camp-premios-hdr"><strong>Prêmios</strong> · ${situ}${lista.length && (!S.user?.board || S.user.board === 'escritorio') ? ` · total ${fmtBRL(d.total)} em prêmios${d.campeas?.length ? ' + confraternização' : ''}` : ''}</div>
     <div class="camp-rank-list">${rows || `<div class="camp-empty">${d.fechado ? 'Ninguém atingiu' : 'Ninguém está no ritmo de atingir'} ${d.config?.limiar || 100}% da meta.</div>`}</div>
     <div style="font-size:.72rem;color:var(--muted);margin-top:6px">Só informa os ganhadores: nada é lançado na folha.</div>`;
 }
