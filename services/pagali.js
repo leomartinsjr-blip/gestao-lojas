@@ -37,7 +37,9 @@ function cabecalhos() {
   if (p.s) {
     lista.push(`Basic ${Buffer.from(`${p.k}:${p.s}`).toString('base64')}`);
     lista.push(`Bearer ${p.k}.${p.s}`);
-    lista.push(`Basic ${p.k}:${p.s}`);
+    // as variáveis já foram coladas trocadas no Render: tenta a ordem inversa também
+    lista.push(`Bearer ${p.s}.${p.k}`);
+    lista.push(`Basic ${Buffer.from(`${p.s}:${p.k}`).toString('base64')}`);
   } else lista.push(`Bearer ${p.k}`);
   return lista;
 }
@@ -109,8 +111,34 @@ async function taxasDoMes(mes) {
   return { mes, ...somarTaxas(payables), lidoEm: new Date().toISOString() };
 }
 
-// Testa cada formato de autenticação em produção e sandbox (só o status, sem segredo)
+// Formato de um valor sem expor o conteúdo
+const formato = v => ({ tamanho: v.length, comecaIpsp: v.startsWith('ipsp_'), pontos: [...v].map((c, i) => c === '.' ? i : -1).filter(i => i >= 0),
+  doisPontos: v.includes(':'), espacos: /\s/.test(v), prefixo: (v.match(/^[a-z]+_/) || [''])[0] });
+
+// Testa cada formato de autenticação em produção e sandbox (só o status, sem segredo).
+// Tenta as duas ordens (os valores já foram colados trocados) e cada valor sozinho.
 async function testarAutenticacao() {
+  const A = String(process.env.PAGALI_API_KEY || '').trim(), B = String(process.env.PAGALI_API_SECRET || '').trim();
+  const b64 = (x, y) => Buffer.from(`${x}:${y}`).toString('base64');
+  const variantes = [
+    ['Bearer KEY.SECRET', `Bearer ${A}.${B}`], ['Bearer SECRET.KEY', `Bearer ${B}.${A}`],
+    ['Basic b64(KEY:SECRET)', `Basic ${b64(A, B)}`], ['Basic b64(SECRET:KEY)', `Basic ${b64(B, A)}`],
+    ['Bearer KEY', `Bearer ${A}`], ['Bearer SECRET', `Bearer ${B}`],
+  ];
+  const out = { chave: formato(A), segredo: formato(B), testes: [] };
+  for (const base of ['https://api.pagali.com.br']) {
+    for (const [nome, auth] of variantes) {
+      try {
+        const r = await fetch(`${base}/v1/merchants/me`, { headers: { Authorization: auth, Accept: 'application/json' }, signal: AbortSignal.timeout(20_000) });
+        out.testes.push({ formato: nome, status: r.status });
+        if (r.ok) { cabecalhoBom = auth; break; }
+      } catch (e) { out.testes.push({ formato: nome, erro: e.message.slice(0, 80) }); }
+    }
+  }
+  return out;
+}
+
+async function testarAutenticacaoAntigo() {
   const p = partes();
   const nomes = p && p.s ? ['Basic base64(chave:segredo)', 'Bearer chave.segredo', 'Basic chave:segredo'] : ['Bearer chave'];
   const out = { chave: p ? { tamanhoChave: p.k.length, temSegredo: !!p.s, tamanhoSegredo: p.s ? p.s.length : 0 } : null, testes: [] };
