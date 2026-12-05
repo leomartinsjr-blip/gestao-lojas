@@ -172,7 +172,7 @@ async function gerarSimulacao({ lojas = [], lucros = [8, 12, 15], aluguelPct = 5
       const id = 'meta' + j;
       linha(id, `Venda para ${x}% de lucro`, { b: vendaPara('B', metas[j]), c: vendaPara('C', metas[j]), tipo: 'meta' });
       ws.getCell(rows[id], 1).value = { formula: `"Venda para "&ROUND(${metas[j]}*100,1)&"% de lucro"`, result: `Venda para ${x}% de lucro` };
-      linha(id + 'd', 'Por dia (30 dias)', { b: `IFERROR(${B(id)}/30,"")`, c: `IFERROR(${C(id)}/30,"")` });
+      linha(id + 'l', 'Lucro no mês (R$)', { b: `IFERROR(${B(id)}*${metas[j]},"")`, c: `IFERROR(${C(id)}*${metas[j]},"")` });
       linha(id + 'p', 'Acima da venda da coluna', { b: `IFERROR(${B(id)}/${B('venda')}-1,"")`, c: `IFERROR(${C(id)}/${C('venda')}-1,"")`, fmt: PCT, dif: false });
     });
     secao('Conferência');
