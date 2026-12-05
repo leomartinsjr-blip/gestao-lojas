@@ -18,6 +18,12 @@ function partes() {
   let k = String(process.env.PAGALI_API_KEY || '').trim();
   let s = String(process.env.PAGALI_API_SECRET || '').trim();
   if (k && !s && k.includes('.')) { const i = k.indexOf('.'); s = k.slice(i + 1); k = k.slice(0, i); }
+  // Segredo colado já como "chave.segredo" (o painel da Pagali mostra assim): tira a chave
+  if (k && s.startsWith(`${k}.`)) s = s.slice(k.length + 1);
+  else if (s.includes('.') && !k.includes('.')) {
+    const i = s.indexOf('.');
+    if (i === k.length || i === 21) s = s.slice(i + 1);
+  }
   return k ? { k, s } : null;
 }
 const configurado = () => !!partes();
