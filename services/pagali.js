@@ -103,4 +103,26 @@ async function taxasDoMes(mes) {
   return { mes, ...somarTaxas(payables), lidoEm: new Date().toISOString() };
 }
 
-module.exports = { configurado, taxasDoMes, somarTaxas, periodo };
+// Diagnóstico só de leitura: quais endpoints respondem e o formato da resposta
+async function diagnostico(mes) {
+  const { de, ate } = periodo(mes);
+  const testes = [
+    ['/v1/merchants/me', {}], ['/v1/balance', {}],
+    ['/v1/transactions', { page: 1, pageSize: 1 }],
+    ['/v1/payables', { page: 1, pageSize: 1 }],
+    ['/v1/payables', { page: 1, pageSize: 1, createdAtGte: de, createdAtLte: ate }],
+    ['/v1/payable-summary', { paymentDateGte: de, paymentDateLte: ate }],
+  ];
+  const out = [];
+  for (const [c, p] of testes) {
+    try {
+      const r = await chamar(c, p);
+      const amostra = Array.isArray(r) ? r[0] : Array.isArray(r?.data) ? r.data[0] : r;
+      out.push({ caminho: c, params: Object.keys(p), ok: true, forma: Array.isArray(r) ? `array(${r.length})` : Object.keys(r || {}).slice(0, 12),
+        campos: amostra && typeof amostra === 'object' ? Object.keys(amostra).slice(0, 25) : null });
+    } catch (e) { out.push({ caminho: c, params: Object.keys(p), ok: false, erro: e.message.slice(0, 160) }); }
+  }
+  return out;
+}
+
+module.exports = { configurado, taxasDoMes, somarTaxas, periodo, diagnostico };
