@@ -174,10 +174,14 @@ const INICIO_MODULO = '2026-10';
 const CAMPOS_MANUAIS = { lez: ['taxa', 'subsidio'], site: ['taxa', 'publicidade'] };
 
 // A DRE inteira de um mês. base: resultado de montar(); ctx: dados já lidos.
-function montarCompleta(base, { mes, manual, faturas, apuracoes, embalagem, folhaMes, employees, freteTommy, faturamentoExtra, config, googleAds = null, extratos = {}, perdas = {} }) {
+// freteSite (do NEXO): { envios, reversas, cobrado, valor } — valor = envios + reversas − cobrado
+function montarCompleta(base, { mes, manual, faturas, apuracoes, embalagem, folhaMes, employees, freteTommy, faturamentoExtra, config, googleAds = null, extratos = {}, perdas = {}, freteSite = null }) {
   const cfg = C.comPadrao(config);
   const pct = cfg.percentuais;
-  const lanc = faturas.map(g => ({ b: g.b, f: g.f, v: (g.vp || 0) + Math.max(0, g.va || 0) }));
+  // Com o frete do SITE vindo do NEXO, a fatura dos Correios paga pelo SITE sai do
+  // Diversos dele: o custo dos envios já está na linha Frete (não contar duas vezes)
+  const lanc = faturas.filter(g => !(freteSite && g.b === 'site' && /CORREIOS/.test(normForn(g.f))))
+    .map(g => ({ b: g.b, f: g.f, v: (g.vp || 0) + Math.max(0, g.va || 0) }));
   for (const [nome, f] of Object.entries(manual.lez?.faturas?.fornecedores || {}))
     lanc.push({ b: 'lez', f: nome, v: (f.pago || 0) + (f.aberto || 0) });
   const nomes = Object.fromEntries(employees.map(e => [String(e.id), e.name || '']));
@@ -202,7 +206,8 @@ function montarCompleta(base, { mes, manual, faturas, apuracoes, embalagem, folh
       simples: d.receita != null && aliq != null ? r2(d.receita * aliq) : null,
       icms: d.cmv != null && icms != null ? r2(d.cmv * icms) : null,
       embalagens: d.receita != null && emb != null ? r2(d.receita * emb) : null,
-      frete: b === 'tommy' ? freteTommy ?? null : 0,
+      // Tommy: frete das notas de compra. SITE: envios + reversas − frete pago pelos clientes (NEXO)
+      frete: b === 'tommy' ? freteTommy ?? null : b === 'site' && freteSite ? freteSite.valor : 0,
       // Balanço finalizado no mês: perda a custo + o ICMS de entrada da loja
       perdas: perdas[b] ? r2(perdas[b].custo * (1 + (icms || 0))) : 0,
       // Digitado positivo (valor recebido); na DRE entra negativo, abatendo o custo
@@ -241,6 +246,12 @@ function montarCompleta(base, { mes, manual, faturas, apuracoes, embalagem, folh
   }
   const lista = o => Object.entries(o || {}).map(([nome, valores]) => ({ nome, lojas: valores })).sort((a, c) => a.nome.localeCompare(c.nome, 'pt-BR'));
   const det = { ...base.detalhe, escritorio: esc.detalhe };
+  if (freteSite) det.frete = [
+    { nome: `Envios pelo contrato dos Correios (${freteSite.pedidos} pedidos)`, lojas: { site: freteSite.envios } },
+    { nome: 'Reversas (trocas e devoluções postadas)', lojas: { site: freteSite.reversas } },
+    { nome: 'Frete pago pelos clientes', lojas: { site: -freteSite.cobrado } },
+    ...(freteSite.semCusto ? [{ nome: `Sem custo calculado: ${freteSite.semCusto} pedido(s) (fora de PAC/SEDEX ou sem CEP)`, lojas: { site: 0 } }] : []),
+  ];
   for (const k of ['sistema', 'contabilidade', 'seguro', 'plano', 'diversos', 'telefone', 'publicidade', 'tarifa', 'vt', 'acordos']) det[k] = lista(detalhe[k]);
   const ref = L.REF.planilha[mes];
   return { ...base, lojas, percentuais, proLabore: C.proLaboreDe(cfg), socios: cfg.socios, proLaboreEstacao: C.somaSocios(cfg.sociosEstacao), sociosEstacao: cfg.sociosEstacao, detalhe: det, manuais, pendencias: manuais.filter(i => !i.feito), estrutura: L.ESTRUTURA,
@@ -248,7 +259,7 @@ function montarCompleta(base, { mes, manual, faturas, apuracoes, embalagem, folh
     folhaFechada: Object.fromEntries(LOJAS.map(b => [b, !!folhaMes?.[b]?.encerrada])) };
 }
 
-function register(app, { getDb, readDB, readContasPagar, requireAuth, souDono, computeConferenciaDashboard, hojeBRT, boardsLabel, folhaDoMesComFaltas, dataDir, getNexoDb }) {
+function register(app, { getDb, readDB, readContasPagar, requireAuth, souDono, computeConferenciaDashboard, hojeBRT, boardsLabel, folhaDoMesComFaltas, dataDir, getNexoDb, nexoFetch = null }) {
   // Boleto como foi enviado: no Mongo; sem Mongo (rodando local), em disco. Só a rota
   // do dono entrega, por isso nada vai para /uploads, que é público.
   const pastaBoletos = path.join(dataDir, 'dre-boletos');
@@ -488,6 +499,24 @@ function register(app, { getDb, readDB, readContasPagar, requireAuth, souDono, c
     } catch (e) { console.warn('[dreResultados] Pagali:', e.message); return guardado; }
   }
 
+  // Frete do SITE pelo NEXO (notas emitidas no mês): envios pelo contrato + reversas − frete
+  // pago pelos clientes. Mês fechado fica guardado em manual.site.freteNexo. Desde 11/2026.
+  async function freteSiteDoMes(mes, manual, hoje, recalcular) {
+    if (mes < '2026-11' || !nexoFetch) return null;
+    const guardado = manual.site?.freteNexo ?? null;
+    if (guardado && ehMesFechado(mes, hoje) && !recalcular) return guardado;
+    try {
+      const r = await nexoFetch(`/envio/frete-mes?mes=${mes}`, { timeout: 90_000 });
+      if (!r.ok) throw new Error(`NEXO respondeu ${r.status}`);
+      const j = await r.json();
+      const envios = r2(j.custo || 0), reversas = r2(j.reversas?.cobrada || 0), cobrado = r2(j.cobrado || 0);
+      const f = { envios, reversas, cobrado, valor: r2(envios + reversas - cobrado), pedidos: j.pedidos || 0,
+        semCusto: (j.semCusto || []).length, lidoEm: new Date().toISOString() };
+      if (ehMesFechado(mes, hoje) && !j.faltam) await gravarManual(mes, 'site', { freteNexo: f });
+      return f;
+    } catch (e) { console.warn('[dreResultados] frete do NEXO:', e.message); return guardado; }
+  }
+
   async function dadosDoMes(mes, recalcular) {
       const hoje = hojeBRT();
       const [foto, faturas, db, manual, hist, config, extratos, perdas] = await Promise.all([
@@ -501,12 +530,13 @@ function register(app, { getDb, readDB, readContasPagar, requireAuth, souDono, c
         perdasDeBalanco(mes).catch(e => { console.warn('[dreResultados] perdas de balanço:', e.message); return {}; }),
       ]);
       const escolhidos = C.escolhidosDe(config);
-      const [googleAds, taxaPagali] = await Promise.all([googleAdsDoMes(mes, manual, hoje), taxaPagaliDoMes(mes, manual, hoje, recalcular)]);
+      const [googleAds, taxaPagali, freteSite] = await Promise.all([googleAdsDoMes(mes, manual, hoje),
+        taxaPagaliDoMes(mes, manual, hoje, recalcular), freteSiteDoMes(mes, manual, hoje, recalcular)]);
       const parcial = montar({ mes, conferencia: foto.lojas, caixa: db.caixa || {}, faturas, manual, escolhidos,
         taxaAuto: taxaPagali != null ? { site: taxaPagali } : {} });
       const dre = montarCompleta(parcial, { mes, manual, faturas, apuracoes: hist.apuracoes,
         embalagem: { pago: hist.pago, venda: vendaDe12Meses(mes, hist.faturamentoExtra) }, folhaMes: folhaDoMes(db, mes),
-        employees: db.employees || [], freteTommy: foto.freteTommy, faturamentoExtra: hist.faturamentoExtra, config, googleAds, extratos, perdas });
+        employees: db.employees || [], freteTommy: foto.freteTommy, faturamentoExtra: hist.faturamentoExtra, config, googleAds, extratos, perdas, freteSite });
       const pagos = faturas.map(g => ({ b: g.b, f: g.f, v: g.vp || 0 }));
       for (const [nome, f] of Object.entries(manual.lez?.faturas?.fornecedores || {}))
         pagos.push({ b: 'lez', f: nome, v: f.pago || 0 });
