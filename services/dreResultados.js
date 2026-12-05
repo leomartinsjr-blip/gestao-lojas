@@ -706,7 +706,7 @@ function register(app, { getDb, readDB, readContasPagar, requireAuth, souDono, c
   });
 
   app.get('/api/dre-resultados/cadastros', requireAuth, soDono, async (req, res) => {
-    try { res.json({ ...C.comPadrao(await lerConfig()), lojas: C.SEIS, labels: boardsLabel }); }
+    try { res.json({ ...C.comPadrao(await lerConfig()), lojas: C.RATEIO, labels: { site: 'SITE', ...boardsLabel } }); }
     catch (e) { res.status(500).json({ error: e.message }); }
   });
 

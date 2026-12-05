@@ -7,6 +7,9 @@ const norm = s => String(s || '').trim().toUpperCase().replace(/\s+/g, ' ');
 
 const SEIS = ['delrey', 'minas', 'contagem', 'estacao', 'tommy', 'lez'];
 const CINCO = ['delrey', 'minas', 'contagem', 'tommy', 'lez'];
+// Quem pode entrar no rateio dos custos do escritório. O SITE entrou em 05/12/2026
+// ("com o site vendendo, distribuir as despesas pra ele também"), desmarcado por padrão.
+const RATEIO = [...SEIS, 'site'];
 
 // origem: fixo (valor) · folha (pessoa na folha do board site) · faturas (fornecedor)
 const PADRAO = {
@@ -62,7 +65,7 @@ function validar(body) {
     if (i.origem === 'fixo' && !(Number(i.valor) >= 0)) return `Valor inválido em ${i.nome}`;
     if (i.encargosPct != null && !(Number(i.encargosPct) >= 0)) return `Encargos inválidos em ${i.nome}`;
     if (i.origem !== 'fixo' && !String(i.termo || '').trim()) return `Informe a busca em ${i.nome}`;
-    if (!Array.isArray(i.lojas) || !i.lojas.length || i.lojas.some(l => !SEIS.includes(l))) return `Escolha as lojas de ${i.nome}`;
+    if (!Array.isArray(i.lojas) || !i.lojas.length || i.lojas.some(l => !RATEIO.includes(l))) return `Escolha as lojas de ${i.nome}`;
   }
   for (const lista of [body.socios, body.sociosEstacao]) {
     if (lista == null) continue;
@@ -102,4 +105,4 @@ function calcularEscritorio({ itens, pessoas, lancamentos }) {
   return { porLoja, detalhe, usados };
 }
 
-module.exports = { escolhidosDe, PADRAO, comPadrao, validar, calcularEscritorio, proLaboreDe, somaSocios, SEIS };
+module.exports = { escolhidosDe, PADRAO, comPadrao, validar, calcularEscritorio, proLaboreDe, somaSocios, SEIS, RATEIO };
