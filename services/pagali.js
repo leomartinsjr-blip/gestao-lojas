@@ -13,13 +13,29 @@
 const BASE = (process.env.PAGALI_URL || 'https://api.pagali.com.br').replace(/\/+$/, '');
 const POR_PAGINA = 100;
 
-function credencial() {
-  const k = String(process.env.PAGALI_API_KEY || '').trim();
-  const s = String(process.env.PAGALI_API_SECRET || '').trim();
-  if (!k) return null;
-  return s ? `${k}.${s}` : k;
+// Chave e segredo; "chave.segredo" numa variável só também serve
+function partes() {
+  let k = String(process.env.PAGALI_API_KEY || '').trim();
+  let s = String(process.env.PAGALI_API_SECRET || '').trim();
+  if (k && !s && k.includes('.')) { const i = k.indexOf('.'); s = k.slice(i + 1); k = k.slice(0, i); }
+  return k ? { k, s } : null;
 }
-const configurado = () => !!credencial();
+const configurado = () => !!partes();
+
+// A doc aceita "Bearer chave.segredo" e "Basic chave:segredo". Tenta os formatos e
+// guarda o que funcionou (o primeiro testado deu 401 em 05/12/2026).
+function cabecalhos() {
+  const p = partes();
+  if (!p) return [];
+  const lista = [];
+  if (p.s) {
+    lista.push(`Basic ${Buffer.from(`${p.k}:${p.s}`).toString('base64')}`);
+    lista.push(`Bearer ${p.k}.${p.s}`);
+    lista.push(`Basic ${p.k}:${p.s}`);
+  } else lista.push(`Bearer ${p.k}`);
+  return lista;
+}
+let cabecalhoBom = null;
 
 // Mês "AAAA-MM" → início e fim em horário de Brasília
 function periodo(mes) {
@@ -30,11 +46,19 @@ function periodo(mes) {
 
 async function chamar(caminho, params) {
   const url = `${BASE}${caminho}?${new URLSearchParams(params)}`;
-  const r = await fetch(url, { headers: { Authorization: `Bearer ${credencial()}`, Accept: 'application/json' },
-    signal: AbortSignal.timeout(60_000) });
-  const txt = await r.text();
-  if (!r.ok) throw new Error(`Pagali ${caminho} respondeu ${r.status}: ${txt.slice(0, 200)}`);
-  try { return JSON.parse(txt); } catch { throw new Error(`Pagali ${caminho}: resposta não é JSON`); }
+  const tentativas = cabecalhoBom ? [cabecalhoBom] : cabecalhos();
+  let ultimo = null;
+  for (const auth of tentativas) {
+    const r = await fetch(url, { headers: { Authorization: auth, Accept: 'application/json' }, signal: AbortSignal.timeout(60_000) });
+    const txt = await r.text();
+    if (r.status === 401 || r.status === 403) { ultimo = `${r.status}: ${txt.slice(0, 200)}`; continue; }
+    if (!r.ok) throw new Error(`Pagali ${caminho} respondeu ${r.status}: ${txt.slice(0, 200)}`);
+    cabecalhoBom = auth;
+    try { return JSON.parse(txt); } catch { throw new Error(`Pagali ${caminho}: resposta não é JSON`); }
+  }
+  cabecalhoBom = null;
+  const p = partes();
+  throw new Error(`Pagali ${caminho} recusou a chave (${ultimo}). Chave com ${p ? p.k.length : 0} caracteres, segredo ${p && p.s ? 'presente' : 'ausente'}`);
 }
 
 // Lista paginada: a API devolve um array (ou { data: [...] }); para quando vem menos que a página
