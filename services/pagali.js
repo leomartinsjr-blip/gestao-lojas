@@ -34,6 +34,10 @@ function cabecalhos() {
   const p = partes();
   if (!p) return [];
   const lista = [];
+  // O que funcionou (05/12/2026): a "Key" do painel já vem completa, "ipsp_….segredo",
+  // e vai sozinha no Bearer. Ela pode estar em qualquer uma das duas variáveis.
+  for (const v of [process.env.PAGALI_API_KEY, process.env.PAGALI_API_SECRET].map(x => String(x || '').trim()))
+    if (v.startsWith('ipsp_') && v.includes('.')) lista.push(`Bearer ${v}`);
   if (p.s) {
     lista.push(`Basic ${Buffer.from(`${p.k}:${p.s}`).toString('base64')}`);
     lista.push(`Bearer ${p.k}.${p.s}`);
