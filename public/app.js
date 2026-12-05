@@ -1185,6 +1185,17 @@ function _avisoPedidosSite(strip) {
     detalhe: (p.pedidos || []).filter(x => x.etapa === 'postar' && !x.etiqueta).map(x => `Pedido ${x.numero}`).join(' · '), acao: abrir });
   if (aPostar.length) _avisoPilula(strip, { icone: '📮', rotulo: 'Pedidos do site a postar', n: aPostar.length,
     detalhe: aPostar.map(x => `Pedido ${x.numero}`).join(' · '), acao: abrir });
+  // Saldo pré-pago do Google Ads acabando (estimado no NEXO: saldo informado − gasto
+  // do script). Acende com 3 dias ou menos; some quando o saldo novo é informado no NEXO.
+  const ads = p.adsSaldo;
+  if (ads && ads.baixo) {
+    const brl = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    const dias = ads.diasRestantes == null ? '' : ads.diasRestantes <= 0 ? 'acabou' : `~${String(ads.diasRestantes).replace('.', ',')} dia(s)`;
+    _avisoPilula(strip, { icone: '📣', rotulo: 'Saldo do Google Ads baixo', n: dias || null, atraso: ads.saldo <= 0,
+      detalhe: `Saldo estimado ${brl(ads.saldo)} · gasto de ${brl(ads.ritmoDia)}/dia · informado ${brl(ads.informado)} em `
+        + `${new Date(ads.informadoEm).toLocaleString('pt-BR')}. Depois de recarregar, informe o saldo novo no NEXO (Painel → Anúncios → atualizar).`,
+      acao: () => window.open('https://ads.google.com/aw/billing/summary', '_blank', 'noopener') });
+  }
 }
 
 function _renderAvisosAdm(c) {
