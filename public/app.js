@@ -10617,9 +10617,19 @@ function _renderPendenciasHistory(body, refresh) {
 function _esData(x) {
   const v = (x.vendas || [])[x.vendas?.length - 1];   // vendas vêm da mais recente p/ mais antiga
   if (!v) return '';
-  if (v.iso) return v.iso;
-  const m = String(v.data || '').match(/^(\d{2})\/(\d{2})/);
-  return m ? `${new Date().getFullYear()}-${m[2]}-${m[1]}` : '';
+  // O servidor manda "iso" às vezes como "dd/mm/aaaa" (v._o) — a tela cortava como
+  // AAAA-MM-DD e mostrava "26//2". Aceita os dois formatos e devolve AAAA-MM-DD.
+  for (const t of [v.iso, v.data]) {
+    const s = String(t || '');
+    const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+    const br = s.match(/^(\d{2})\/(\d{2})(?:\/(\d{2,4}))?/);
+    if (br) {
+      const ano = br[3] ? (br[3].length === 2 ? '20' + br[3] : br[3]) : String(new Date().getFullYear());
+      return `${ano}-${br[2]}-${br[1]}`;
+    }
+  }
+  return '';
 }
 
 function abrirEstoqueSite() {
