@@ -103,6 +103,23 @@ async function taxasDoMes(mes) {
   return { mes, ...somarTaxas(payables), lidoEm: new Date().toISOString() };
 }
 
+// Testa cada formato de autenticação em produção e sandbox (só o status, sem segredo)
+async function testarAutenticacao() {
+  const p = partes();
+  const nomes = p && p.s ? ['Basic base64(chave:segredo)', 'Bearer chave.segredo', 'Basic chave:segredo'] : ['Bearer chave'];
+  const out = { chave: p ? { tamanhoChave: p.k.length, temSegredo: !!p.s, tamanhoSegredo: p.s ? p.s.length : 0 } : null, testes: [] };
+  for (const base of ['https://api.pagali.com.br', 'https://api.sandbox.pagali.com.br']) {
+    for (const [i, auth] of cabecalhos().entries()) {
+      try {
+        const r = await fetch(`${base}/v1/merchants/me`, { headers: { Authorization: auth, Accept: 'application/json' }, signal: AbortSignal.timeout(20_000) });
+        const txt = (await r.text()).slice(0, 120);
+        out.testes.push({ base, formato: nomes[i], status: r.status, resposta: r.ok ? 'ok' : txt });
+      } catch (e) { out.testes.push({ base, formato: nomes[i], erro: e.message.slice(0, 80) }); }
+    }
+  }
+  return out;
+}
+
 // Diagnóstico só de leitura: quais endpoints respondem e o formato da resposta
 async function diagnostico(mes) {
   const { de, ate } = periodo(mes);
@@ -125,4 +142,4 @@ async function diagnostico(mes) {
   return out;
 }
 
-module.exports = { configurado, taxasDoMes, somarTaxas, periodo, diagnostico };
+module.exports = { configurado, taxasDoMes, somarTaxas, periodo, diagnostico, testarAutenticacao };

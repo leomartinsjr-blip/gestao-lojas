@@ -780,6 +780,7 @@ function register(app, { getDb, readDB, readContasPagar, requireAuth, souDono, c
     if (!pg.configurado()) return res.json({ configurado: false });
     const mes = /^\d{4}-\d{2}$/.test(req.query.mes || '') ? req.query.mes : hojeBRT().slice(0, 7);
     if (req.query.teste === '1') return res.json({ configurado: true, testes: await pg.diagnostico(mes) });
+    if (req.query.teste === 'auth') return res.json({ configurado: true, ...(await pg.testarAutenticacao()) });
     try { res.json({ configurado: true, ...(await pg.taxasDoMes(mes)) }); }
     catch (e) { res.status(502).json({ configurado: true, error: e.message }); }
   });
